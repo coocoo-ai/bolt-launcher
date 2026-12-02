@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply overflow-hidden bg-ink font-body text-snow antialiased;
+  user-select: none;
+  background-image:
+    radial-gradient(ellipse at 50% -15%, rgba(209, 157, 76, 0.13), transparent 52%),
+    radial-gradient(ellipse at 100% 100%, rgba(157, 77, 42, 0.1), transparent 42%),
+    repeating-linear-gradient(130deg, rgba(255, 230, 188, 0.012) 0, transparent 1px, transparent 8px);
+}
+
+.scene-gear {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gear-turn 34s linear infinite;
+}
+.scene-gear-reverse {
+  animation-direction: reverse;
+  animation-duration: 27s;
+}
+.scene-miner {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: miner-bob 3.8s ease-in-out infinite;
+}
+.scene-steam {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  opacity: 0;
+  animation: steam-rise 3.2s ease-out infinite;
+}
+.scene-steam-two {
+  animation-delay: 1.4s;
+  animation-duration: 3.8s;
+}
+.scene-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spark-flicker 2.4s ease-in-out infinite;
+}
+.scene-glow {
+  animation: forge-pulse 4s ease-in-out infinite;
+}
+
+@keyframes gear-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes miner-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes steam-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.9);
+  }
+  30% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px) scale(1.08);
+  }
+}
+@keyframes spark-flicker {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes forge-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Lets the title bar drag the window; buttons inside must opt out. */
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+:focus-visible {
+  outline: 2px solid #d7b36a;
+  outline-offset: 2px;
+}
+
+::selection {
+  color: #171510;
+  background: #d7b36a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .scene-gear,
+  .scene-miner,
+  .scene-steam,
+  .scene-spark,
+  .scene-glow {
+    animation: none !important;
+  }
+}
+
+/* Let people select and edit text inside form fields. */
+input,
+textarea {
+  user-select: text;
+}
+
+/* Slim dark scrollbars: no arrows, no track box, just a rounded grey bar. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-thumb {
+  background-color: #6a5232;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: #947143;
+}

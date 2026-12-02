@@ -1,0 +1,1849 @@
+import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
+
+interface Props {
+  account: LauncherAccount | null
+  onAccountUpdate: (account: LauncherAccount) => void
+  onSignIn: () => void
+}
+
+interface CapeDisplayEntry {
+  id: string
+  slot: 'cape'
+  assetUrl: string
+  equipped: boolean
+  source: 'bolt' | 'minecraft'
+  name: string
+  cosmetic?: OwnedCosmetic
+  minecraftCape?: MinecraftCape
+}
+
+const SKIN_SCALE = 7
+const UV = (x: number, y: number) => ({ x, y })
+const capeSnapshotCache = new Map<string, string>()
+
+interface SkinUvs {
+  front: { x: number; y: number }
+  back: { x: number; y: number }
+  left: { x: number; y: number }
+  right: { x: number; y: number }
+  top: { x: number; y: number }
+  bottom: { x: number; y: number }
+}
+
+interface SkinModelPart {
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  depth: number
+  base: SkinUvs
+  outer: SkinUvs
+}
+
+function skinUvs(
+  front: [number, number],
+  back: [number, number],
+  left: [number, number],
+  right: [number, number],
+  top: [number, number],
+  bottom: [number, number]
+): SkinUvs {
+  return {
+    front: UV(...front),
+    back: UV(...back),
+    left: UV(...left),
+    right: UV(...right),
+    top: UV(...top),
+    bottom: UV(...bottom)
+  }
+}
+
+const SKIN_MODEL: SkinModelPart[] = [
+  {
+    name: 'head',
+    x: 4,
+    y: 0,
+    width: 8,
+    height: 8,
+    depth: 8,
+    base: skinUvs([8, 8], [24, 8], [0, 8], [16, 8], [8, 0], [16, 0]),
+    outer: skinUvs([40, 8], [56, 8], [32, 8], [48, 8], [40, 0], [48, 0])
+  },
+  {
+    name: 'body',
+    x: 4,
+    y: 8,
+    width: 8,
+    height: 12,
+    depth: 4,
+    base: skinUvs([20, 20], [32, 20], [16, 20], [28, 20], [20, 16], [28, 16]),
+    outer: skinUvs([20, 36], [32, 36], [16, 36], [28, 36], [20, 32], [28, 32])
+  },
+  {
+    name: 'right-arm',
+    x: 0,
+    y: 8,
+    width: 4,
+    height: 12,
+    depth: 4,
+    base: skinUvs([44, 20], [52, 20], [40, 20], [48, 20], [44, 16], [48, 16]),
+    outer: skinUvs([44, 36], [52, 36], [40, 36], [48, 36], [44, 32], [48, 32])
+  },
+  {
+    name: 'left-arm',
+    x: 12,
+    y: 8,
+    width: 4,
+    height: 12,
+    depth: 4,
+    base: skinUvs([36, 52], [44, 52], [32, 52], [40, 52], [36, 48], [40, 48]),
+    outer: skinUvs([52, 52], [60, 52], [48, 52], [56, 52], [52, 48], [56, 48])
+  },
+  {
+    name: 'right-leg',
+    x: 4,
+    y: 20,
+    width: 4,
+    height: 12,
+    depth: 4,
+    base: skinUvs([4, 20], [12, 20], [0, 20], [8, 20], [4, 16], [8, 16]),
+    outer: skinUvs([4, 36], [12, 36], [0, 36], [8, 36], [4, 32], [8, 32])
+  },
+  {
+    name: 'left-leg',
+    x: 8,
+    y: 20,
+    width: 4,
+    height: 12,
+    depth: 4,
+    base: skinUvs([20, 52], [28, 52], [16, 52], [24, 52], [20, 48], [24, 48]),
+    outer: skinUvs([4, 52], [12, 52], [0, 52], [8, 52], [4, 48], [8, 48])
+  }
+]
+
+const SLIM_SKIN_MODEL = SKIN_MODEL.map((part): SkinModelPart => {
+  if (part.name === 'right-arm') {
+    return {
+      ...part,
+      x: 1,
+      width: 3,
+      base: skinUvs([44, 20], [51, 20], [40, 20], [47, 20], [44, 16], [47, 16]),
+      outer: skinUvs([44, 36], [51, 36], [40, 36], [47, 36], [44, 32], [47, 32])
+    }
+  }
+  if (part.name === 'left-arm') {
+    return {
+      ...part,
+      width: 3,
+      base: skinUvs([36, 52], [43, 52], [32, 52], [39, 52], [36, 48], [39, 48]),
+      outer: skinUvs([52, 52], [59, 52], [48, 52], [55, 52], [52, 48], [55, 48])
+    }
+  }
+  return part
+})
+
+type CubeFace = keyof SkinUvs
+
+function SkinCube({
+  skinUrl,
+  part,
+  outer
+}: {
+  skinUrl?: string
+  part: SkinModelPart
+  outer: boolean
+}) {
+  const padding = outer ? 1.75 : 0
+  const width = part.width * SKIN_SCALE + padding * 2
+  const height = part.height * SKIN_SCALE + padding * 2
+  const depth = part.depth * SKIN_SCALE + padding * 2
+  const uv = outer ? part.outer : part.base
+  const faces: Array<{
+    name: CubeFace
+    width: number
+    height: number
+    uvWidth: number
+    uvHeight: number
+    left: number
+    top: number
+    transform: string
+  }> = [
+    { name: 'front', width, height, uvWidth: part.width, uvHeight: part.height, left: 0, top: 0, transform: `translateZ(${depth / 2}px)` },
+    { name: 'back', width, height, uvWidth: part.width, uvHeight: part.height, left: 0, top: 0, transform: `rotateY(180deg) translateZ(${depth / 2}px)` },
+    {
+      name: 'left',
+      width: depth,
+      height,
+      uvWidth: part.depth,
+      uvHeight: part.height,
+      left: (width - depth) / 2,
+      top: 0,
+      transform: `rotateY(-90deg) translateZ(${width / 2}px)`
+    },
+    {
+      name: 'right',
+      width: depth,
+      height,
+      uvWidth: part.depth,
+      uvHeight: part.height,
+      left: (width - depth) / 2,
+      top: 0,
+      transform: `rotateY(90deg) translateZ(${width / 2}px)`
+    },
+    {
+      name: 'top',
+      width,
+      height: depth,
+      uvWidth: part.width,
+      uvHeight: part.depth,
+      left: 0,
+      top: (height - depth) / 2,
+      transform: `rotateX(90deg) translateZ(${height / 2}px)`
+    },
+    {
+      name: 'bottom',
+      width,
+      height: depth,
+      uvWidth: part.width,
+      uvHeight: part.depth,
+      left: 0,
+      top: (height - depth) / 2,
+      // The head's bottom UV is oriented opposite the other cube bottoms in
+      // this CSS model. Rotate that face so the skin's front/back details line up.
+      transform: `rotateX(-90deg) translateZ(${height / 2}px)${part.name === 'head' ? ' rotateZ(180deg)' : ''}`
+    }
+  ]
+
+  return (
+    <div
+      className="absolute [transform-style:preserve-3d]"
+      style={{
+        width,
+        height,
+        left: part.x * SKIN_SCALE - padding,
+        top: part.y * SKIN_SCALE - padding,
+        transform: 'scale3d(1.08, 1.08, 1.08)'
+      }}
+    >
+      {faces.map((face) => (
+        <div
+          key={face.name}
+          className="absolute bg-no-repeat"
+          style={{
+            // Outer-layer cubes are slightly larger than their UV patches.
+            // Stretch each patch to its face so transparent pixels stay aligned
+            // instead of leaving uncovered strips along the face edges.
+            width: face.width,
+            height: face.height,
+            left: face.left,
+            top: face.top,
+            transform: face.transform,
+            backfaceVisibility: 'hidden',
+            backgroundColor: skinUrl || outer ? 'transparent' : '#65635f',
+            backgroundImage: skinUrl ? `url("${skinUrl}")` : undefined,
+            backgroundPosition: `${-uv[face.name].x * (face.width / face.uvWidth)}px ${-uv[face.name].y * (face.height / face.uvHeight)}px`,
+            backgroundSize: `${64 * (face.width / face.uvWidth)}px ${64 * (face.height / face.uvHeight)}px`,
+            imageRendering: 'pixelated'
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
+function CapeCube({ assetUrl }: { assetUrl: string }) {
+  const width = 10 * SKIN_SCALE
+  const height = 16 * SKIN_SCALE
+  const depth = SKIN_SCALE
+  const faces = [
+    { name: 'front', width, height, left: 0, top: 0, x: 12, transform: `translateZ(${depth / 2}px)` },
+    {
+      name: 'back',
+      width,
+      height,
+      left: 0,
+      top: 0,
+      x: 1,
+      transform: `rotateY(180deg) translateZ(${depth / 2}px)`
+    },
+    {
+      name: 'left',
+      width: depth,
+      height,
+      left: (width - depth) / 2,
+      top: 0,
+      x: 11,
+      transform: `rotateY(-90deg) translateZ(${width / 2}px)`
+    },
+    {
+      name: 'right',
+      width: depth,
+      height,
+      left: (width - depth) / 2,
+      top: 0,
+      x: 0,
+      transform: `rotateY(90deg) translateZ(${width / 2}px)`
+    },
+    {
+      name: 'top',
+      width,
+      height: depth,
+      left: 0,
+      top: (height - depth) / 2,
+      x: 1,
+      transform: `rotateX(90deg) translateZ(${height / 2}px)`
+    },
+    {
+      name: 'bottom',
+      width,
+      height: depth,
+      left: 0,
+      top: (height - depth) / 2,
+      x: 12,
+      transform: `rotateX(-90deg) translateZ(${height / 2}px)`
+    }
+  ]
+
+  return (
+    <div
+      className="absolute [transform-style:preserve-3d]"
+      style={{
+        width,
+        height,
+        left: 3 * SKIN_SCALE,
+        top: 8 * SKIN_SCALE,
+        transform: `translateZ(-${2 * SKIN_SCALE + 1.75 + 1 + depth / 2}px) scaleX(1.1)`
+      }}
+    >
+      {faces.map((face) => (
+        <div
+          key={face.name}
+          className="absolute bg-no-repeat"
+          style={{
+            width: face.width,
+            height: face.height,
+            left: face.left,
+            top: face.top,
+            transform: face.transform,
+            backfaceVisibility: 'hidden',
+            backgroundColor: '#292521',
+            backgroundImage: `url("${assetUrl}")`,
+            backgroundPosition: `${-face.x * SKIN_SCALE}px ${-SKIN_SCALE}px`,
+            backgroundSize: `${64 * SKIN_SCALE}px ${32 * SKIN_SCALE}px`,
+            imageRendering: 'pixelated'
+          }}
+        />
+      ))}
+    </div>
+  )
+}
+
+function PlayerModel({
+  skinUrl,
+  skinModel,
+  capeUrl
+}: {
+  skinUrl?: string
+  skinModel?: LauncherAccount['skinModel']
+  capeUrl?: string
+}) {
+  const modelParts = skinModel === 'slim' ? SLIM_SKIN_MODEL : SKIN_MODEL
+  return (
+    <>
+      {capeUrl && <CapeCube assetUrl={capeUrl} />}
+      {modelParts.map((part) => (
+        <SkinCube key={`${part.name}-base`} skinUrl={skinUrl} part={part} outer={false} />
+      ))}
+      {modelParts.map((part) => (
+        <SkinCube key={`${part.name}-outer`} skinUrl={skinUrl} part={part} outer />
+      ))}
+    </>
+  )
+}
+
+function PlayerPreview({
+  account,
+  cosmetics
+}: {
+  account: LauncherAccount
+  cosmetics: EquippedCosmetic[]
+}) {
+  const [camera, setCamera] = useState({ yaw: -20, pitch: -6 })
+  const [dragging, setDragging] = useState(false)
+  const cape = cosmetics.find((cosmetic) => cosmetic.slot === 'cape')
+  const dragStart = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    yaw: number
+    pitch: number
+  } | null>(null)
+
+  function startDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragStart.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      yaw: camera.yaw,
+      pitch: camera.pitch
+    }
+    setDragging(true)
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = dragStart.current
+    if (!start || start.pointerId !== event.pointerId) return
+    setCamera({
+      yaw: start.yaw - (event.clientX - start.x) * 0.8,
+      pitch: Math.max(-35, Math.min(35, start.pitch - (event.clientY - start.y) * 0.5))
+    })
+  }
+
+  function stopDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (dragStart.current?.pointerId !== event.pointerId) return
+    dragStart.current = null
+    setDragging(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  return (
+    <div
+      role="img"
+      aria-label="Drag to orbit the camera around your Minecraft skin"
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={stopDrag}
+      onPointerCancel={stopDrag}
+      className={`relative flex h-[330px] select-none items-center justify-center overflow-hidden rounded-xl border border-line bg-ink/70 ${
+        dragging ? 'cursor-grabbing' : 'cursor-grab'
+      }`}
+      style={{ touchAction: 'none' }}
+    >
+      <div className="absolute left-1/2 top-1/2 h-52 w-52 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brass/10 blur-3xl" />
+      <div className="absolute inset-x-7 bottom-8 h-px bg-gradient-to-r from-transparent via-brass/35 to-transparent" />
+      <span className="absolute bottom-3 text-[9px] font-semibold uppercase tracking-[0.16em] text-mute/80">
+        Drag to orbit
+      </span>
+      <div className="relative h-[224px] w-[112px]" style={{ perspective: '700px' }}>
+        <div
+          className="absolute inset-0 [transform-style:preserve-3d]"
+          style={{
+            transform: `rotateX(${camera.pitch}deg) rotateY(${-camera.yaw}deg)`,
+            transition: dragging ? 'none' : 'transform 160ms ease-out'
+          }}
+        >
+          <PlayerModel
+            skinUrl={account.skinUrl}
+            skinModel={account.skinModel}
+            capeUrl={cape?.assetUrl}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function CapeArtwork({
+  assetUrl,
+  skinModel
+}: {
+  assetUrl: string
+  skinModel?: LauncherAccount['skinModel']
+}) {
+  const [failed, setFailed] = useState(false)
+  const [assetLoaded, setAssetLoaded] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [captureError, setCaptureError] = useState(false)
+  const [snapshot, setSnapshot] = useState<{ key: string; dataUrl: string } | null>(null)
+  const [cacheLookupKey, setCacheLookupKey] = useState<string | null>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const snapshotKey = `${skinModel ?? 'classic'}:${assetUrl}:frame-v5`
+  const snapshotUrl = snapshot?.key === snapshotKey ? snapshot.dataUrl : null
+  const cacheReady = cacheLookupKey === snapshotKey
+
+  useEffect(() => {
+    setFailed(false)
+    setAssetLoaded(false)
+    setCaptureError(false)
+    const cached = capeSnapshotCache.get(snapshotKey)
+    if (cached) {
+      setSnapshot({ key: snapshotKey, dataUrl: cached })
+      setCacheLookupKey(snapshotKey)
+      return
+    }
+
+    let active = true
+    setSnapshot(null)
+    setCacheLookupKey(null)
+    window.launcher.cosmetics
+      .getSnapshot(snapshotKey)
+      .then((dataUrl) => {
+        if (!active) return
+        if (dataUrl) {
+          capeSnapshotCache.set(snapshotKey, dataUrl)
+          setSnapshot({ key: snapshotKey, dataUrl })
+        }
+        setCacheLookupKey(snapshotKey)
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        console.error('Could not load the saved cape preview snapshot.', error)
+        setCaptureError(true)
+        setCacheLookupKey(snapshotKey)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [snapshotKey])
+
+  useEffect(() => {
+    if (!cacheReady || snapshotUrl) return
+    const node = previewRef.current
+    if (!node) return
+    if (!('IntersectionObserver' in window)) {
+      setVisible(true)
+      return
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && entries[0].intersectionRatio >= 0.99) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { threshold: 1 }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [cacheReady, snapshotUrl])
+
+  useEffect(() => {
+    if (!cacheReady || !visible || !assetLoaded || failed || snapshotUrl) return
+    const node = previewRef.current
+    if (!node) return
+
+    let active = true
+    let firstFrame = 0
+    let secondFrame = 0
+    firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(async () => {
+        const bounds = node.getBoundingClientRect()
+        try {
+          const dataUrl = await window.launcher.cosmetics.captureSnapshot(snapshotKey, {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height
+          })
+          if (!active) return
+          capeSnapshotCache.set(snapshotKey, dataUrl)
+          setSnapshot({ key: snapshotKey, dataUrl })
+          setCaptureError(false)
+        } catch (error) {
+          if (!active) return
+          console.error('Could not capture the cape preview snapshot.', error)
+          setCaptureError(true)
+        }
+      })
+    })
+
+    return () => {
+      active = false
+      cancelAnimationFrame(firstFrame)
+      cancelAnimationFrame(secondFrame)
+    }
+  }, [assetLoaded, cacheReady, failed, snapshotKey, snapshotUrl, visible])
+
+  return (
+    <div
+      ref={previewRef}
+      className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink"
+    >
+      {snapshotUrl ? (
+        <img
+          src={snapshotUrl}
+          alt="A blank gray Minecraft avatar wearing the cape"
+          draggable={false}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      ) : (
+        <>
+          <div className="absolute h-32 w-32 rounded-full bg-brass/10 blur-3xl" />
+          {visible && cacheReady && (
+            <>
+              <img
+                src={assetUrl}
+                alt=""
+                aria-hidden
+                draggable={false}
+                onError={() => {
+                  setFailed(true)
+                  setAssetLoaded(false)
+                }}
+                onLoad={() => {
+                  setFailed(false)
+                  setAssetLoaded(true)
+                }}
+                className="absolute h-px w-px opacity-0"
+              />
+              <div
+                role="img"
+                aria-label="A blank gray Minecraft avatar wearing the cape"
+                className="relative h-[224px] w-[112px] drop-shadow-[0_8px_8px_rgba(0,0,0,0.5)]"
+                style={{ perspective: '700px', transform: 'scale(0.73)' }}
+              >
+                <div
+                  className="absolute inset-0 [transform-style:preserve-3d]"
+                  style={{ transform: 'rotateX(-3deg) rotateY(145deg)' }}
+                >
+                  <PlayerModel skinModel={skinModel} capeUrl={failed ? undefined : assetUrl} />
+                </div>
+              </div>
+            </>
+          )}
+          {failed && (
+            <span className="absolute right-3 top-3 rounded bg-black/35 px-2 py-1 text-[9px] font-medium text-mute">
+              Preview unavailable
+            </span>
+          )}
+          {captureError && (
+            <span className="absolute right-3 top-3 rounded bg-black/35 px-2 py-1 text-[9px] font-medium text-mute">
+              Snapshot unavailable
+            </span>
+          )}
+          <span className="absolute bottom-3 left-3 rounded bg-black/35 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-brass">
+            Cape
+          </span>
+        </>
+      )}
+    </div>
+  )
+}
+
+function AvatarArtwork({
+  cacheKey,
+  skinUrl,
+  skinModel,
+  capeUrl,
+  label
+}: {
+  cacheKey: string
+  skinUrl?: string
+  skinModel?: LauncherAccount['skinModel']
+  capeUrl?: string
+  label: string
+}) {
+  const [snapshot, setSnapshot] = useState<string | null>(null)
+  const [cacheLoaded, setCacheLoaded] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [skinLoaded, setSkinLoaded] = useState(!skinUrl)
+  const [capeLoaded, setCapeLoaded] = useState(!capeUrl)
+  const [captureError, setCaptureError] = useState(false)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const snapshotKey = `${cacheKey}:geometry-v6`
+
+  useEffect(() => {
+    let active = true
+    setCacheLoaded(false)
+    setSnapshot(null)
+    setVisible(false)
+    setSkinLoaded(!skinUrl)
+    setCapeLoaded(!capeUrl)
+    setCaptureError(false)
+    const cached = capeSnapshotCache.get(snapshotKey)
+    if (cached) {
+      setSnapshot(cached)
+      setCacheLoaded(true)
+      return () => {
+        active = false
+      }
+    }
+
+    window.launcher.cosmetics
+      .getSnapshot(snapshotKey)
+      .then((dataUrl) => {
+        if (!active) return
+        if (dataUrl) {
+          capeSnapshotCache.set(snapshotKey, dataUrl)
+          setSnapshot(dataUrl)
+        }
+        setCacheLoaded(true)
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        console.error('Could not load the saved player preview snapshot.', error)
+        setCaptureError(true)
+        setCacheLoaded(true)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [snapshotKey, skinUrl, capeUrl])
+
+  useEffect(() => {
+    if (!cacheLoaded || snapshot || !previewRef.current) return
+    const node = previewRef.current
+    if (!('IntersectionObserver' in window)) {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && entries[0].intersectionRatio >= 0.99) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { threshold: 1 }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [cacheLoaded, snapshot])
+
+  useEffect(() => {
+    if (!cacheLoaded || !visible || !skinLoaded || !capeLoaded || snapshot) return
+    const node = previewRef.current
+    if (!node) return
+    let active = true
+    let firstFrame = 0
+    let secondFrame = 0
+    firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(async () => {
+        const bounds = node.getBoundingClientRect()
+        try {
+          const dataUrl = await window.launcher.cosmetics.captureSnapshot(snapshotKey, {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height
+          })
+          if (!active) return
+          capeSnapshotCache.set(snapshotKey, dataUrl)
+          setSnapshot(dataUrl)
+        } catch (error) {
+          if (!active) return
+          console.error('Could not capture the player preview snapshot.', error)
+          setCaptureError(true)
+        }
+      })
+    })
+    return () => {
+      active = false
+      cancelAnimationFrame(firstFrame)
+      cancelAnimationFrame(secondFrame)
+    }
+  }, [snapshotKey, cacheLoaded, capeLoaded, skinLoaded, snapshot, visible])
+
+  return (
+    <div
+      ref={previewRef}
+      className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink"
+    >
+      {snapshot ? (
+        <img src={snapshot} alt={`${label} 3D preview`} draggable={false} className="absolute inset-0 h-full w-full object-cover" />
+      ) : (
+        <>
+          {visible && cacheLoaded && (
+            <>
+              {skinUrl && (
+                <img
+                  src={skinUrl}
+                  alt=""
+                  aria-hidden
+                  className="absolute h-px w-px opacity-0"
+                  onLoad={() => setSkinLoaded(true)}
+                  onError={() => {
+                    setSkinLoaded(true)
+                    setCaptureError(true)
+                  }}
+                />
+              )}
+              {capeUrl && (
+                <img
+                  src={capeUrl}
+                  alt=""
+                  aria-hidden
+                  className="absolute h-px w-px opacity-0"
+                  onLoad={() => setCapeLoaded(true)}
+                  onError={() => {
+                    setCapeLoaded(true)
+                    setCaptureError(true)
+                  }}
+                />
+              )}
+              <div
+                role="img"
+                aria-label={`${label} 3D preview`}
+                className="relative h-[224px] w-[112px] drop-shadow-[0_8px_8px_rgba(0,0,0,0.5)]"
+                style={{ perspective: '700px', transform: 'scale(0.78)' }}
+              >
+                <div
+                  className="absolute inset-0 [transform-style:preserve-3d]"
+                  style={{ transform: 'rotateX(-6deg) rotateY(20deg)' }}
+                >
+                  <PlayerModel skinUrl={skinUrl} skinModel={skinModel} capeUrl={capeUrl} />
+                </div>
+              </div>
+            </>
+          )}
+          {captureError && (
+            <span className="absolute right-3 top-3 rounded bg-black/35 px-2 py-1 text-[9px] font-medium text-mute">
+              Preview snapshot unavailable
+            </span>
+          )}
+          <span className="absolute bottom-3 left-3 rounded bg-black/35 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-brass">
+            {label}
+          </span>
+        </>
+      )}
+    </div>
+  )
+}
+
+function cosmeticName(id: string): string {
+  if (id === 'test-cape') return 'Alpha Cape'
+  return id
+    .split(/[-_.]/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'Could not load your cosmetics.'
+}
+
+function BoltSymbol() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" aria-hidden="true">
+      <path d="M8 2.5h8l3 3v3l-3 3H8l-3-3v-3l3-3Z" fill="currentColor" />
+      <path
+        d="M10 11.5h4v2.2l2 1.2-2 1.3 2 1.3-2 1.3 2 1.2-4 3-4-3 2-1.2-2-1.3 2-1.3-2-1.3 2-1.2v-2.2Z"
+        fill="currentColor"
+      />
+      <path d="M9 6.5h6" stroke="#171510" strokeOpacity=".45" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
+  const [cosmetics, setCosmetics] = useState<OwnedCosmetic[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<'equipped' | 'capes' | 'skins' | 'outfits'>('equipped')
+  const [skins, setSkins] = useState<SavedSkin[]>([])
+  const [minecraftCapes, setMinecraftCapes] = useState<MinecraftCape[]>([])
+  const [equippedMinecraftCapeId, setEquippedMinecraftCapeId] = useState<string | null>(null)
+  const [minecraftCapeLoading, setMinecraftCapeLoading] = useState(false)
+  const [minecraftCapeError, setMinecraftCapeError] = useState('')
+  const [outfits, setOutfits] = useState<SavedOutfit[]>([])
+  const [selectedSkinId, setSelectedSkinId] = useState<string | null>(null)
+  const [selectedOutfitId, setSelectedOutfitId] = useState<string | null>(null)
+  const [editingOutfitId, setEditingOutfitId] = useState<string | null>(null)
+  const [editingOutfitName, setEditingOutfitName] = useState('')
+  const [skinModel, setSkinModel] = useState<SkinModel>('classic')
+  const [outfitName, setOutfitName] = useState('')
+  const [skinLoading, setSkinLoading] = useState(false)
+  const [outfitLoading, setOutfitLoading] = useState(false)
+  const [libraryAction, setLibraryAction] = useState<string | null>(null)
+  const [libraryError, setLibraryError] = useState('')
+  const [boltBalance, setBoltBalance] = useState<number | null>(null)
+  const [balanceError, setBalanceError] = useState('')
+  const [showBalanceReload, setShowBalanceReload] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [mutationId, setMutationId] = useState<string | null>(null)
+  const [mutationError, setMutationError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    if (!account) {
+      setCosmetics([])
+      setSelectedId(null)
+      setLoading(false)
+      setError('')
+      setMutationError('')
+      return () => {
+        active = false
+      }
+    }
+
+    setLoading(true)
+    setError('')
+    window.launcher.cosmetics
+      .getWardrobe()
+      .then((result) => {
+        if (!active) return
+        if (!result.ok) {
+          setError(result.error)
+          setCosmetics([])
+          return
+        }
+        setCosmetics(result.cosmetics)
+        setSelectedId((previous) =>
+          result.cosmetics.some((cosmetic) => cosmetic.id === previous)
+            ? previous
+            : result.cosmetics[0]?.id ?? null
+        )
+      })
+      .catch((reason: unknown) => {
+        if (!active) return
+        setError(errorText(reason))
+        setCosmetics([])
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [account?.uuid, refreshKey])
+
+  useEffect(() => {
+    let active = true
+    if (!account) {
+      setMinecraftCapes([])
+      setEquippedMinecraftCapeId(null)
+      setMinecraftCapeError('')
+      setMinecraftCapeLoading(false)
+      return () => {
+        active = false
+      }
+    }
+
+    setMinecraftCapeLoading(true)
+    setMinecraftCapeError('')
+    window.launcher.cosmetics
+      .getMinecraftCapes()
+      .then((result) => {
+        if (!active) return
+        if (!result.ok) {
+          setMinecraftCapeError(result.error)
+          setMinecraftCapes([])
+          setEquippedMinecraftCapeId(null)
+          return
+        }
+        setMinecraftCapes(result.capes)
+        setEquippedMinecraftCapeId(result.equippedCapeId)
+      })
+      .catch((reason: unknown) => {
+        if (!active) return
+        setMinecraftCapeError(errorText(reason))
+        setMinecraftCapes([])
+        setEquippedMinecraftCapeId(null)
+      })
+      .finally(() => {
+        if (active) setMinecraftCapeLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [account?.uuid, refreshKey])
+
+  useEffect(() => {
+    let active = true
+    if (!account) {
+      setSkins([])
+      setOutfits([])
+      setSelectedSkinId(null)
+      setSelectedOutfitId(null)
+      setSkinLoading(false)
+      setOutfitLoading(false)
+      setLibraryError('')
+      return () => {
+        active = false
+      }
+    }
+
+    setSkinLoading(true)
+    setOutfitLoading(true)
+    setLibraryError('')
+    Promise.all([window.launcher.cosmetics.getSkins(), window.launcher.cosmetics.getOutfits()])
+      .then(([skinResult, outfitResult]) => {
+        if (!active) return
+        if (!skinResult.ok) {
+          setLibraryError(skinResult.error)
+          setSkins([])
+        } else {
+          setSkins(skinResult.skins)
+          setSelectedSkinId((previous) =>
+            skinResult.skins.some((skin) => skin.id === previous) ? previous : skinResult.skins[0]?.id ?? null
+          )
+        }
+        if (!outfitResult.ok) {
+          setLibraryError((previous) => previous || outfitResult.error)
+          setOutfits([])
+        } else {
+          setOutfits(outfitResult.outfits)
+          setSelectedOutfitId((previous) =>
+            outfitResult.outfits.some((outfit) => outfit.id === previous)
+              ? previous
+              : outfitResult.outfits[0]?.id ?? null
+          )
+        }
+      })
+      .catch((reason: unknown) => {
+        if (!active) return
+        setLibraryError(errorText(reason))
+        setSkins([])
+        setOutfits([])
+      })
+      .finally(() => {
+        if (active) {
+          setSkinLoading(false)
+          setOutfitLoading(false)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [account?.uuid, refreshKey])
+
+  useEffect(() => {
+    let active = true
+    setBoltBalance(null)
+    setBalanceError('')
+    if (!account) return () => {
+      active = false
+    }
+
+    window.launcher.cosmetics
+      .getBalance()
+      .then((result) => {
+        if (!active) return
+        if (result.ok) {
+          setBoltBalance(result.balance)
+        } else {
+          setBalanceError(result.error)
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setBalanceError(errorText(error))
+      })
+
+    return () => {
+      active = false
+    }
+  }, [account?.uuid, refreshKey])
+
+  useEffect(() => {
+    setShowBalanceReload(false)
+    if (!account || boltBalance !== null) return
+
+    const timer = window.setTimeout(() => setShowBalanceReload(true), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [account?.uuid, boltBalance, refreshKey])
+
+  const minecraftCapeCards: CapeDisplayEntry[] = minecraftCapes.map((cape) => ({
+    id: `minecraft-${cape.id}`,
+    slot: 'cape',
+    assetUrl: cape.assetUrl,
+    equipped: cape.id === equippedMinecraftCapeId,
+    source: 'minecraft',
+    name: cape.name,
+    minecraftCape: cape
+  }))
+  const boltCapeCards: CapeDisplayEntry[] = cosmetics
+    .filter((cosmetic) => cosmetic.slot === 'cape')
+    .map((cosmetic) => ({
+      ...cosmetic,
+      source: 'bolt',
+      name: cosmeticName(cosmetic.id),
+      cosmetic
+    }))
+  const equippedMinecraftCape = minecraftCapes.find((cape) => cape.id === equippedMinecraftCapeId)
+  const minecraftPreviewCape: EquippedCosmetic | null = equippedMinecraftCape
+    ? { id: `minecraft-${equippedMinecraftCape.id}`, slot: 'cape', assetUrl: equippedMinecraftCape.assetUrl }
+    : null
+  const visibleCosmetics: CapeDisplayEntry[] =
+    activeTab === 'equipped'
+      ? [
+          ...boltCapeCards.filter((cosmetic) => cosmetic.equipped),
+          ...minecraftCapeCards.filter((cosmetic) => cosmetic.equipped)
+        ]
+      : activeTab === 'capes'
+        ? [...boltCapeCards, ...minecraftCapeCards]
+        : []
+  const selected = visibleCosmetics.find((cosmetic) => cosmetic.id === selectedId) ?? visibleCosmetics[0]
+  const selectedSkin = skins.find((skin) => skin.id === selectedSkinId)
+  const selectedOutfit = outfits.find((outfit) => outfit.id === selectedOutfitId)
+  const equippedCosmetics = cosmetics.filter((cosmetic) => cosmetic.equipped)
+  const equippedCount = equippedCosmetics.length + (equippedMinecraftCape ? 1 : 0)
+  const hasEquippedCape = equippedCosmetics.some((cosmetic) => cosmetic.slot === 'cape') || !!equippedMinecraftCape
+  const previewSkin = activeTab === 'skins' ? selectedSkin : undefined
+  const previewOutfitSkin =
+    activeTab === 'outfits' && selectedOutfit
+      ? skins.find((skin) => skin.id === selectedOutfit.skinId)
+      : undefined
+  const previewOutfitCape =
+    activeTab === 'outfits' && selectedOutfit?.capeId
+      ? cosmetics.find((cosmetic) => cosmetic.id === selectedOutfit.capeId)
+      : undefined
+  const previewAccount =
+    account && (previewSkin || previewOutfitSkin || selectedOutfit?.skinUrl)
+      ? {
+          ...account,
+          skinUrl: previewSkin?.dataUrl ?? previewOutfitSkin?.dataUrl ?? selectedOutfit?.skinUrl ?? account.skinUrl,
+          skinModel: previewSkin?.model ?? previewOutfitSkin?.model ?? selectedOutfit?.skinModel ?? account.skinModel
+        }
+      : account
+  const previewCosmetics =
+    activeTab === 'outfits' && selectedOutfit
+      ? previewOutfitCape
+        ? [previewOutfitCape]
+        : []
+      : [...equippedCosmetics, ...(minecraftPreviewCape ? [minecraftPreviewCape] : [])]
+  const hasPreviewCape = activeTab === 'outfits' ? !!previewOutfitCape : hasEquippedCape
+
+  async function toggleCosmetic(cosmetic: CapeDisplayEntry) {
+    if (mutationId || !account) return
+    setMutationId(cosmetic.id)
+    setMutationError('')
+    try {
+      const result = cosmetic.source === 'minecraft'
+        ? await window.launcher.cosmetics.setMinecraftCape(cosmetic.equipped ? null : cosmetic.minecraftCape ?? null)
+        : cosmetic.equipped
+          ? await window.launcher.cosmetics.unequip(cosmetic.cosmetic?.id ?? cosmetic.id)
+          : await window.launcher.cosmetics.equip(cosmetic.cosmetic?.id ?? cosmetic.id)
+      if (!result.ok) {
+        setMutationError(result.error)
+        return
+      }
+      setRefreshKey((key) => key + 1)
+    } catch (reason: unknown) {
+      setMutationError(errorText(reason))
+    } finally {
+      setMutationId(null)
+    }
+  }
+
+  function currentAppearance(): OutfitAppearance {
+    const savedSkin = skins.find((skin) => skin.textureUrl && skin.textureUrl === account?.skinUrl)
+    const cape = equippedCosmetics.find((cosmetic) => cosmetic.slot === 'cape')
+    return {
+      skinId: savedSkin?.id ?? null,
+      skinUrl: account?.skinUrl ?? null,
+      skinModel: account?.skinModel ?? null,
+      capeId: cape?.id ?? null
+    }
+  }
+
+  async function uploadSkin() {
+    if (libraryAction) return
+    setLibraryAction('upload')
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.uploadSkin(skinModel)
+      if (result.ok) {
+        setSkins((previous) => [result.skin, ...previous])
+        setSelectedSkinId(result.skin.id)
+      } else if (!result.cancelled) {
+        setLibraryError(result.error)
+      }
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function applySkin(skin: SavedSkin) {
+    if (libraryAction) return
+    setLibraryAction(skin.id)
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.applySkin(skin.id)
+      if (!result.ok) {
+        if (result.account) {
+          onAccountUpdate(result.account)
+          setRefreshKey((key) => key + 1)
+        }
+        setLibraryError(result.error)
+        return
+      }
+      onAccountUpdate(result.account)
+      setSkins((previous) =>
+        previous.map((entry) =>
+          entry.id === skin.id ? { ...entry, textureUrl: result.account.skinUrl } : entry
+        )
+      )
+      setRefreshKey((key) => key + 1)
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function deleteSkin(skin: SavedSkin) {
+    if (libraryAction) return
+    setLibraryAction(skin.id)
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.deleteSkin(skin.id)
+      if (!result.ok) {
+        setLibraryError(result.error)
+        return
+      }
+      setSkins((previous) => previous.filter((entry) => entry.id !== skin.id))
+      setOutfits((previous) =>
+        previous.map((outfit) => (outfit.skinId === skin.id ? { ...outfit, skinId: null } : outfit))
+      )
+      setSelectedSkinId((previous) => (previous === skin.id ? null : previous))
+      setRefreshKey((key) => key + 1)
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function saveCurrentOutfit() {
+    if (libraryAction) return
+    setLibraryAction('save-outfit')
+    setLibraryError('')
+    try {
+      const name = outfitName.trim() || `Outfit ${outfits.length + 1}`
+      const result = await window.launcher.cosmetics.saveOutfit(name, currentAppearance())
+      if (!result.ok) {
+        setLibraryError(result.error)
+        return
+      }
+      setOutfits((previous) => [result.outfit, ...previous])
+      setSelectedOutfitId(result.outfit.id)
+      setOutfitName('')
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function updateSavedOutfit(outfit: SavedOutfit) {
+    if (libraryAction) return
+    setLibraryAction(outfit.id)
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.updateOutfit(outfit.id, currentAppearance())
+      if (!result.ok) {
+        setLibraryError(result.error)
+        return
+      }
+      setOutfits((previous) => previous.map((entry) => (entry.id === outfit.id ? result.outfit : entry)))
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function renameSavedOutfit(outfit: SavedOutfit) {
+    if (libraryAction) return
+    setLibraryAction(`rename:${outfit.id}`)
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.renameOutfit(outfit.id, editingOutfitName)
+      if (!result.ok) {
+        setLibraryError(result.error)
+        return
+      }
+      setOutfits((previous) => previous.map((entry) => (entry.id === outfit.id ? result.outfit : entry)))
+      setEditingOutfitId(null)
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function applyOutfit(outfit: SavedOutfit) {
+    if (libraryAction) return
+    setLibraryAction(outfit.id)
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.applyOutfit(outfit.id)
+      if (result.account) onAccountUpdate(result.account)
+      if (!result.ok) {
+        setLibraryError(result.error)
+        setRefreshKey((key) => key + 1)
+        return
+      }
+      setRefreshKey((key) => key + 1)
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  async function deleteOutfit(outfit: SavedOutfit) {
+    if (libraryAction) return
+    setLibraryAction(outfit.id)
+    setLibraryError('')
+    try {
+      const result = await window.launcher.cosmetics.deleteOutfit(outfit.id)
+      if (!result.ok) {
+        setLibraryError(result.error)
+        return
+      }
+      setOutfits((previous) => previous.filter((entry) => entry.id !== outfit.id))
+      setSelectedOutfitId((previous) => (previous === outfit.id ? null : previous))
+      setEditingOutfitId((previous) => (previous === outfit.id ? null : previous))
+    } catch (reason: unknown) {
+      setLibraryError(errorText(reason))
+    } finally {
+      setLibraryAction(null)
+    }
+  }
+
+  return (
+    <div className="grid h-full min-h-0 grid-cols-[132px_minmax(280px,1fr)_260px]">
+      <aside className="border-r border-line px-3 py-6">
+        <p className="px-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-brass/60">Wardrobe</p>
+        <button
+          type="button"
+          aria-current={activeTab === 'equipped' ? 'page' : undefined}
+          onClick={() => setActiveTab('equipped')}
+          className={`mt-4 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs font-medium transition-colors ${
+            activeTab === 'equipped'
+              ? 'border-brass/25 bg-brass/10 text-brass'
+              : 'border-transparent text-mute hover:border-line hover:bg-panel/60 hover:text-snow'
+          }`}
+        >
+          Equipped
+          <span className="rounded-full bg-brass/15 px-1.5 py-0.5 text-[10px]">{equippedCount}</span>
+        </button>
+        <button
+          type="button"
+          aria-current={activeTab === 'capes' ? 'page' : undefined}
+          onClick={() => setActiveTab('capes')}
+          className={`mt-1.5 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
+            activeTab === 'capes'
+              ? 'border-brass/25 bg-brass/10 font-medium text-brass'
+              : 'border-transparent text-mute hover:border-line hover:bg-panel/60 hover:text-snow'
+          }`}
+        >
+          Capes
+          <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px]">
+            {cosmetics.filter((cosmetic) => cosmetic.slot === 'cape').length + minecraftCapes.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-current={activeTab === 'skins' ? 'page' : undefined}
+          onClick={() => setActiveTab('skins')}
+          className={`mt-1.5 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
+            activeTab === 'skins'
+              ? 'border-brass/25 bg-brass/10 font-medium text-brass'
+              : 'border-transparent text-mute hover:border-line hover:bg-panel/60 hover:text-snow'
+          }`}
+        >
+          Skins
+          <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px]">{skins.length}</span>
+        </button>
+        <button
+          type="button"
+          aria-current={activeTab === 'outfits' ? 'page' : undefined}
+          onClick={() => setActiveTab('outfits')}
+          className={`mt-1.5 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
+            activeTab === 'outfits'
+              ? 'border-brass/25 bg-brass/10 font-medium text-brass'
+              : 'border-transparent text-mute hover:border-line hover:bg-panel/60 hover:text-snow'
+          }`}
+        >
+          Outfits
+          <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px]">{outfits.length}</span>
+        </button>
+        <div className="mx-2 my-5 h-px bg-line" />
+        <p className="px-2 text-[11px] leading-relaxed text-mute">Manage Bolt capes and your Minecraft cape collection.</p>
+      </aside>
+
+      <section className="min-w-0 overflow-y-auto px-5 py-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass/60">Bolt Client</p>
+            <h1 className="mt-1 font-display text-2xl font-semibold">Cosmetics</h1>
+            <p className="mt-1 text-xs text-mute">Your collection and equipped look, all in one place.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {account && (
+              <div
+                title={balanceError || 'Your saved Bolt balance'}
+                aria-label={
+                  balanceError
+                    ? `Bolt balance unavailable: ${balanceError}`
+                    : `Bolt balance: ${boltBalance === null ? 'loading' : boltBalance}`
+                }
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-brass/20 bg-brass/5 px-2.5 text-brass"
+              >
+                <BoltSymbol />
+                <span aria-live="polite" className="min-w-5 text-right text-xs font-semibold tabular-nums">
+                  {balanceError ? '—' : boltBalance === null ? '…' : new Intl.NumberFormat().format(boltBalance)}
+                </span>
+              </div>
+            )}
+            {account && boltBalance === null && showBalanceReload && (
+              <button
+                type="button"
+                aria-label="Reload cosmetics and Bolt balance"
+                title="Reload"
+                onClick={() => {
+                  setBoltBalance(null)
+                  setBalanceError('')
+                  setShowBalanceReload(false)
+                  setRefreshKey((key) => key + 1)
+                }}
+                className="mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-panel text-mute transition-colors hover:border-brass/40 hover:text-brass"
+              >
+                <svg viewBox="0 0 24 24" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                  <path d="M20 7v5h-5M4 17v-5h5" />
+                  <path d="M5.5 9a7 7 0 0 1 11.6-2L20 12M4 12l2.9 5a7 7 0 0 0 11.6-2" />
+                </svg>
+              </button>
+            )}
+          </div>
+        </div>
+        {balanceError && account && (
+          <p role="alert" className="mt-2 text-right text-[11px] text-red-300">
+            Couldn’t load Bolts balance: {balanceError}
+          </p>
+        )}
+
+        {!account ? (
+          <div className="mt-7 rounded-xl border border-line bg-panel/70 p-5">
+            <h2 className="font-display text-lg font-semibold">Sign in to view your wardrobe</h2>
+            <p className="mt-2 text-sm text-mute">Choose capes for Bolt Client. Minecraft cape choices here do not change your Minecraft profile.</p>
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="mt-4 rounded-lg bg-gradient-to-b from-accent to-copper px-4 py-2 text-sm font-semibold text-ink hover:brightness-110"
+            >
+              Sign in
+            </button>
+          </div>
+        ) : activeTab === 'skins' ? (
+          <div className="mt-6">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold">Saved skins</h2>
+                <p className="mt-1 text-xs text-mute">Upload PNG skins, preview them in 3D, and wear one on your account.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] text-mute">
+                  Model
+                  <select
+                    value={skinModel}
+                    onChange={(event) => setSkinModel(event.target.value as SkinModel)}
+                    className="ml-2 rounded-lg border border-line bg-panel px-2 py-2 text-xs text-snow"
+                  >
+                    <option value="classic">Classic</option>
+                    <option value="slim">Slim</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={libraryAction !== null}
+                  onClick={() => void uploadSkin()}
+                  className="rounded-lg bg-gradient-to-b from-accent to-copper px-3 py-2 text-xs font-semibold text-ink hover:brightness-110 disabled:opacity-50"
+                >
+                  {libraryAction === 'upload' ? 'Choosing…' : 'Upload skin'}
+                </button>
+              </div>
+            </div>
+            {libraryError && (
+              <p role="alert" className="mt-3 rounded-lg border border-red-400/20 bg-red-950/20 px-3 py-2 text-xs text-red-200">
+                {libraryError}
+              </p>
+            )}
+            {skinLoading ? (
+              <div className="mt-5 grid animate-pulse grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="aspect-[1.65] rounded-xl bg-panel" />
+                <div className="aspect-[1.65] rounded-xl bg-panel" />
+              </div>
+            ) : skins.length ? (
+              <div className="mt-5 grid max-w-3xl grid-cols-1 gap-4 sm:grid-cols-2">
+                {skins.map((skin) => (
+                  <article
+                    key={skin.id}
+                    className={`overflow-hidden rounded-xl border bg-panel/70 ${
+                      selectedSkinId === skin.id ? 'border-brass/45' : 'border-line'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={selectedSkinId === skin.id}
+                      onClick={() => setSelectedSkinId(skin.id)}
+                      className="w-full text-left"
+                    >
+                      <AvatarArtwork
+                        cacheKey={`skin:${skin.id}`}
+                        skinUrl={skin.dataUrl}
+                        skinModel={skin.model}
+                        label="Skin"
+                      />
+                      <div className="px-4 py-3">
+                        <h3 className="truncate font-display text-base font-semibold">{skin.name}</h3>
+                        <p className="mt-0.5 text-[11px] capitalize text-mute">{skin.model} model</p>
+                      </div>
+                    </button>
+                    <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2.5">
+                      <button
+                        type="button"
+                        disabled={libraryAction !== null}
+                        onClick={() => void applySkin(skin)}
+                        className="rounded-lg bg-gradient-to-b from-accent to-copper px-3 py-2 text-xs font-semibold text-ink hover:brightness-110 disabled:opacity-50"
+                      >
+                        {libraryAction === skin.id ? 'Applying…' : 'Wear skin'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={libraryAction !== null}
+                        onClick={() => void deleteSkin(skin)}
+                        className="rounded-lg border border-line px-3 py-2 text-xs text-mute hover:border-red-400/40 hover:text-red-200 disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-5 rounded-xl border border-dashed border-line bg-panel/35 px-5 py-10 text-center">
+                <h3 className="font-display text-lg font-semibold">No saved skins yet</h3>
+                <p className="mt-1 text-sm text-mute">Upload a 64 × 64 PNG skin to build your collection.</p>
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'outfits' ? (
+          <div className="mt-6">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold">Saved outfits</h2>
+                <p className="mt-1 text-xs text-mute">Save your current skin and cape together, with a 3D preview.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="New outfit name"
+                  value={outfitName}
+                  onChange={(event) => setOutfitName(event.target.value)}
+                  placeholder={`Outfit ${outfits.length + 1}`}
+                  maxLength={48}
+                  className="w-36 rounded-lg border border-line bg-panel px-3 py-2 text-xs text-snow placeholder:text-mute/60"
+                />
+                <button
+                  type="button"
+                  disabled={libraryAction !== null}
+                  onClick={() => void saveCurrentOutfit()}
+                  className="rounded-lg bg-gradient-to-b from-accent to-copper px-3 py-2 text-xs font-semibold text-ink hover:brightness-110 disabled:opacity-50"
+                >
+                  {libraryAction === 'save-outfit' ? 'Saving…' : 'Save outfit'}
+                </button>
+              </div>
+            </div>
+            {libraryError && (
+              <p role="alert" className="mt-3 rounded-lg border border-red-400/20 bg-red-950/20 px-3 py-2 text-xs text-red-200">
+                {libraryError}
+              </p>
+            )}
+            {outfitLoading ? (
+              <div className="mt-5 grid animate-pulse grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="aspect-[1.65] rounded-xl bg-panel" />
+                <div className="aspect-[1.65] rounded-xl bg-panel" />
+              </div>
+            ) : outfits.length ? (
+              <div className="mt-5 grid max-w-3xl grid-cols-1 gap-4 sm:grid-cols-2">
+                {outfits.map((outfit) => {
+                  const outfitSkin = skins.find((skin) => skin.id === outfit.skinId)
+                  const outfitCape = outfit.capeId
+                    ? cosmetics.find((cosmetic) => cosmetic.id === outfit.capeId)
+                    : undefined
+                  return (
+                    <article
+                      key={outfit.id}
+                      className={`overflow-hidden rounded-xl border bg-panel/70 ${
+                        selectedOutfitId === outfit.id ? 'border-brass/45' : 'border-line'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Preview outfit ${outfit.name}`}
+                        aria-pressed={selectedOutfitId === outfit.id}
+                        onClick={() => setSelectedOutfitId(outfit.id)}
+                        className="w-full text-left"
+                      >
+                        <AvatarArtwork
+                          cacheKey={`outfit:${outfit.id}:${outfit.updatedAt}`}
+                          skinUrl={outfitSkin?.dataUrl ?? outfit.skinUrl ?? undefined}
+                          skinModel={outfitSkin?.model ?? outfit.skinModel ?? account?.skinModel}
+                          capeUrl={outfitCape?.assetUrl}
+                          label="Outfit"
+                        />
+                      </button>
+                      <div className="px-4 py-3">
+                        {editingOutfitId === outfit.id ? (
+                          <div>
+                            <input
+                              autoFocus
+                              aria-label="Rename outfit"
+                              value={editingOutfitName}
+                              maxLength={48}
+                              onChange={(event) => setEditingOutfitName(event.target.value)}
+                              onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
+                                if (event.key === 'Enter') {
+                                  event.preventDefault()
+                                  void renameSavedOutfit(outfit)
+                                } else if (event.key === 'Escape') {
+                                  setEditingOutfitId(null)
+                                }
+                              }}
+                              className="w-full rounded-md border border-brass/40 bg-ink px-2 py-1 font-display text-base font-semibold text-snow outline-none focus:border-brass"
+                            />
+                            <div className="mt-2 flex gap-2">
+                              <button
+                                type="button"
+                                disabled={libraryAction !== null}
+                                onClick={() => void renameSavedOutfit(outfit)}
+                                className="rounded-md bg-brass/15 px-2.5 py-1 text-[11px] font-medium text-brass hover:bg-brass/25 disabled:opacity-50"
+                              >
+                                {libraryAction === `rename:${outfit.id}` ? 'Saving…' : 'Save name'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={libraryAction !== null}
+                                onClick={() => setEditingOutfitId(null)}
+                                className="rounded-md px-2.5 py-1 text-[11px] text-mute hover:text-snow disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            title="Click to rename outfit"
+                            onClick={() => {
+                              setSelectedOutfitId(outfit.id)
+                              setEditingOutfitId(outfit.id)
+                              setEditingOutfitName(outfit.name)
+                              setLibraryError('')
+                            }}
+                            className="block max-w-full text-left"
+                          >
+                            <h3 className="truncate font-display text-base font-semibold underline decoration-brass/50 underline-offset-4 hover:decoration-brass">
+                              {outfit.name}
+                            </h3>
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-2 border-t border-line px-3 py-2.5">
+                        <button
+                          type="button"
+                          disabled={libraryAction !== null}
+                          onClick={() => void applyOutfit(outfit)}
+                          className="w-full rounded-lg bg-gradient-to-b from-accent to-copper px-3 py-2 text-xs font-semibold text-ink hover:brightness-110 disabled:opacity-50"
+                        >
+                          {libraryAction === outfit.id ? 'Applying…' : 'Wear outfit'}
+                        </button>
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            disabled={libraryAction !== null}
+                            onClick={() => void updateSavedOutfit(outfit)}
+                            className="rounded-lg border border-line px-3 py-2 text-xs text-mute hover:border-brass/40 hover:text-brass disabled:opacity-50"
+                          >
+                            Update save
+                          </button>
+                          <button
+                            type="button"
+                            disabled={libraryAction !== null}
+                            onClick={() => void deleteOutfit(outfit)}
+                            className="rounded-lg border border-line px-3 py-2 text-xs text-mute hover:border-red-400/40 hover:text-red-200 disabled:opacity-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="mt-5 rounded-xl border border-dashed border-line bg-panel/35 px-5 py-10 text-center">
+                <h3 className="font-display text-lg font-semibold">No saved outfits yet</h3>
+                <p className="mt-1 text-sm text-mute">Enter a name and save the skin and cape you’re wearing.</p>
+              </div>
+            )}
+          </div>
+        ) : loading ? (
+          <div className="mt-7 grid animate-pulse grid-cols-1 gap-3">
+            <div className="aspect-[1.65] rounded-xl bg-panel" />
+            <div className="h-4 w-2/3 rounded bg-panel" />
+          </div>
+        ) : error ? (
+          <div role="alert" className="mt-7 rounded-xl border border-red-400/20 bg-red-950/20 p-5">
+            <h2 className="font-medium text-red-200">Couldn’t load cosmetics</h2>
+            <p className="mt-2 text-sm text-mute">{error}</p>
+            <button
+              type="button"
+              onClick={() => setRefreshKey((key) => key + 1)}
+              className="mt-4 rounded-lg border border-line bg-panel px-3 py-2 text-sm font-medium hover:border-brass/40"
+            >
+              Try again
+            </button>
+          </div>
+        ) : selected ? (
+          <div className="mt-6">
+            {activeTab === 'capes' && (
+              <p className="mb-3 text-xs text-mute">
+                Capes equipped here appear only to players using Bolt Client. Your Minecraft profile cape stays unchanged.
+              </p>
+            )}
+            {activeTab === 'capes' && minecraftCapeError && (
+              <p role="alert" className="mb-3 rounded-lg border border-red-400/20 bg-red-950/20 px-3 py-2 text-xs text-red-200">
+                Could not load your Minecraft capes: {minecraftCapeError}
+              </p>
+            )}
+            <div className="grid max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
+              {visibleCosmetics.map((cosmetic) => (
+                <div
+                  key={cosmetic.id}
+                  className={`overflow-hidden rounded-xl border bg-panel/70 shadow-[0_10px_30px_rgba(0,0,0,0.18)] transition-colors ${
+                    cosmetic.id === selected.id ? 'border-brass/45' : 'border-line'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={cosmetic.id === selected.id}
+                    onClick={() => setSelectedId(cosmetic.id)}
+                    className="group w-full text-left"
+                  >
+                    {cosmetic.slot === 'cape' ? (
+                      <CapeArtwork assetUrl={cosmetic.assetUrl} skinModel={account?.skinModel} />
+                    ) : (
+                      <div className="grid aspect-[1.65] place-items-center bg-gradient-to-br from-raised via-panel to-ink">
+                        <img src={cosmetic.assetUrl} alt="" className="max-h-32 max-w-full object-contain" />
+                      </div>
+                    )}
+                    <div className="px-4 py-3.5">
+                      <h2 className="truncate font-display text-lg font-semibold">{cosmetic.name}</h2>
+                      <p className="mt-0.5 text-xs text-mute">
+                        {cosmetic.source === 'minecraft' ? 'Minecraft cape · Bolt Client only' : 'Bolt cape · Bolt Client only'}
+                      </p>
+                    </div>
+                  </button>
+                  <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
+                    <span
+                      className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${
+                        cosmetic.equipped
+                          ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
+                          : 'border-line bg-raised text-mute'
+                      }`}
+                    >
+                      {cosmetic.equipped ? 'Equipped' : 'Not equipped'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={mutationId !== null}
+                      onClick={() => void toggleCosmetic(cosmetic)}
+                      className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-50 ${
+                        cosmetic.equipped
+                          ? 'border border-line bg-panel text-mute hover:border-red-400/40 hover:text-red-200'
+                          : 'bg-gradient-to-b from-accent to-copper text-ink hover:brightness-110'
+                      }`}
+                    >
+                      {mutationId === cosmetic.id
+                        ? cosmetic.equipped
+                          ? 'Unequipping…'
+                          : 'Equipping…'
+                        : cosmetic.equipped
+                          ? 'Unequip'
+                          : 'Equip'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {mutationError && (
+              <p role="alert" className="mt-3 text-xs text-red-300">
+                {mutationError}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mt-7 rounded-xl border border-dashed border-line bg-panel/35 px-5 py-10 text-center">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-xl border border-brass/20 bg-raised text-brass/65">
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                <path d="m3 8 5 4 4-7 4 7 5-4-2 12H5L3 8Z" />
+              </svg>
+            </div>
+            <h2 className="mt-4 font-display text-lg font-semibold">
+              {activeTab === 'equipped'
+                ? cosmetics.length > 0
+                  ? 'Nothing equipped yet'
+                  : 'Your wardrobe is empty'
+                : minecraftCapeLoading
+                  ? 'Loading your Minecraft capes…'
+                : 'No capes in your collection'}
+            </h2>
+            <p className="mx-auto mt-1 max-w-xs text-sm text-mute">
+              {activeTab === 'equipped'
+                ? cosmetics.length > 0
+                  ? 'Choose Capes to browse your collection and equip one.'
+                  : 'Cosmetics owned by your Minecraft account will show up here.'
+                : minecraftCapeError
+                  ? minecraftCapeError
+                  : 'Capes owned by your Minecraft account will show up here.'}
+            </p>
+          </div>
+        )}
+      </section>
+
+      <aside className="flex min-h-0 flex-col border-l border-line bg-ink/25 p-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass/60">Preview</p>
+            <h2 className="mt-1 font-display text-base font-semibold">Your player</h2>
+          </div>
+          {hasPreviewCape && (
+            <span className="rounded-full border border-brass/20 bg-brass/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-brass">
+              Cape on
+            </span>
+          )}
+        </div>
+        {account ? (
+          <>
+            <div className="mt-4">
+              <PlayerPreview account={previewAccount ?? account} cosmetics={previewCosmetics} />
+            </div>
+            <p className="mt-3 truncate text-center text-sm font-medium">{account.name}</p>
+            <p className="mt-1 text-center text-[11px] text-mute">
+              {activeTab === 'skins'
+                ? selectedSkin?.name ?? 'No saved skin selected'
+                : activeTab === 'outfits'
+                  ? selectedOutfit?.name ?? 'No saved outfit selected'
+                  : selected
+                    ? selected.name
+                    : 'No equipped cosmetics'}
+            </p>
+          </>
+        ) : (
+          <div className="mt-4 grid min-h-0 flex-1 place-items-center rounded-xl border border-line bg-panel/40 text-center text-sm text-mute">
+            Sign in to preview your player.
+          </div>
+        )}
+      </aside>
+    </div>
+  )
+}
