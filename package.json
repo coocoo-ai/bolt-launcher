@@ -70,7 +70,7 @@
     "publish": {
       "provider": "github",
       "owner": "coocoo-ai",
-      "repo": "pvp-launcher"
+      "repo": "bolt-launcher"
     }
   },
   "allowScripts": {
