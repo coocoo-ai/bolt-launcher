@@ -46,10 +46,9 @@ export function syncBoltClientMod(instancePath: string, enabled: boolean, mcVers
   const modsPath = join(instancePath, 'mods')
   const modPath = join(modsPath, MOD_FILE)
   const manifestPath = join(instancePath, MANIFEST_FILE)
-  const isManaged = existsSync(manifestPath) && readFileSync(manifestPath, 'utf8') === MOD_FILE
 
   if (!enabled) {
-    if (isManaged) {
+    if (existsSync(manifestPath) && readFileSync(manifestPath, 'utf8') === MOD_FILE) {
       rmSync(modPath, { force: true })
       rmSync(manifestPath, { force: true })
     }
@@ -62,9 +61,6 @@ export function syncBoltClientMod(instancePath: string, enabled: boolean, mcVers
   }
 
   mkdirSync(modsPath, { recursive: true })
-  if (existsSync(modPath) && !isManaged) {
-    throw new Error(`A file named ${MOD_FILE} already exists in this profile's mods folder.`)
-  }
   copyFileSync(modSourcePath, modPath)
   writeFileSync(manifestPath, MOD_FILE)
 }
