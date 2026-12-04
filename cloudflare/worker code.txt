@@ -1,0 +1,876 @@
+const UUID =
+  /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const COSMETIC_ID = /^[a-zA-Z0-9._-]{1,120}$/;
+const MINECRAFT_CAPE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MINECRAFT_CAPE_URL = /^https:\/\/textures\.minecraft\.net\/texture\/[a-f0-9]{32,128}\/?$/i;
+const MINECRAFT_CAPE_CACHE_HOURS = 6;
+const ALPHA_CAPE_ID = "test-cape";
+const MICROSOFT_ISSUER =
+  "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+const MICROSOFT_JWKS_URL = "https://login.microsoftonline.com/consumers/discovery/v2.0/keys";
+let microsoftSigningKeys = null;
+let microsoftSigningKeysExpiresAt = 0;
+
+function errorResponse(message, status) {
+  return Response.json({ error: message }, { status });
+}
+
+function decodeBase64Url(value) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid token encoding.");
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function decodeTokenJson(value) {
+  return JSON.parse(new TextDecoder().decode(decodeBase64Url(value)));
+}
+
+async function loadMicrosoftSigningKeys(forceRefresh = false) {
+  if (!forceRefresh && microsoftSigningKeys && Date.now() < microsoftSigningKeysExpiresAt) {
+    return microsoftSigningKeys;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(MICROSOFT_JWKS_URL, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+      redirect: "manual",
+    });
+    if (!response.ok) throw new Error(`Microsoft signing keys returned HTTP ${response.status}.`);
+    const document = await response.json();
+    if (!document || !Array.isArray(document.keys)) throw new Error("Microsoft signing keys were invalid.");
+    microsoftSigningKeys = document.keys.filter(
+      (key) => key && key.kty === "RSA" && typeof key.kid === "string" && key.use === "sig"
+    );
+    if (microsoftSigningKeys.length === 0) throw new Error("Microsoft signing keys were empty.");
+    microsoftSigningKeysExpiresAt = Date.now() + 60 * 60 * 1000;
+    return microsoftSigningKeys;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function authenticateMicrosoftUser(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const match = /^Bearer (\S{16,8192})$/i.exec(authorization);
+  if (!match) {
+    return { response: errorResponse("Sign in with Microsoft to manage cosmetics.", 401) };
+  }
+
+  const clientId = env.MICROSOFT_CLIENT_ID;
+  if (!clientId) {
+    console.error("Microsoft identity client ID is not configured.");
+    return { response: errorResponse("Account verification is not configured.", 503) };
+  }
+
+  const parts = match[1].split(".");
+  if (parts.length !== 3) {
+    return { response: errorResponse("The Microsoft identity token is invalid.", 401) };
+  }
+
+  let header;
+  let claims;
+  let signature;
+  try {
+    header = decodeTokenJson(parts[0]);
+    claims = decodeTokenJson(parts[1]);
+    signature = decodeBase64Url(parts[2]);
+  } catch {
+    return { response: errorResponse("The Microsoft identity token is invalid.", 401) };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    !header ||
+    header.alg !== "RS256" ||
+    typeof header.kid !== "string" ||
+    !claims ||
+    claims.iss !== MICROSOFT_ISSUER ||
+    claims.aud !== clientId ||
+    claims.tid !== "9188040d-6c67-4c5b-b112-36a304b66dad" ||
+    typeof claims.sub !== "string" ||
+    claims.sub.length < 1 ||
+    claims.sub.length > 256 ||
+    typeof claims.exp !== "number" ||
+    claims.exp <= now ||
+    typeof claims.iat !== "number" ||
+    claims.iat > now + 60 ||
+    (typeof claims.nbf === "number" && claims.nbf > now + 60)
+  ) {
+    return { response: errorResponse("The Microsoft identity token is invalid or expired.", 401) };
+  }
+
+  let signingKey;
+  try {
+    let keys = await loadMicrosoftSigningKeys();
+    signingKey = keys.find((key) => key.kid === header.kid);
+    if (!signingKey) {
+      keys = await loadMicrosoftSigningKeys(true);
+      signingKey = keys.find((key) => key.kid === header.kid);
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    console.error("Could not load Microsoft identity signing keys.", detail);
+    return { response: errorResponse("Microsoft account verification is temporarily unavailable.", 503) };
+  }
+  if (!signingKey) {
+    return { response: errorResponse("The Microsoft identity token is invalid.", 401) };
+  }
+
+  let validSignature = false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      signingKey,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    validSignature = await crypto.subtle.verify(
+      "RSASSA-PKCS1-v1_5",
+      key,
+      signature,
+      new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+    );
+  } catch {
+    return { response: errorResponse("The Microsoft identity token is invalid.", 401) };
+  }
+  if (!validSignature) {
+    return { response: errorResponse("The Microsoft identity token is invalid.", 401) };
+  }
+
+  return { microsoftSub: claims.sub };
+}
+
+async function linkedPlayerUuid(env, microsoftSub) {
+  const identity = await env.DB.prepare(
+    "SELECT player_uuid FROM player_identities WHERE microsoft_sub = ?"
+  )
+    .bind(microsoftSub)
+    .first();
+  if (!identity) {
+    return {
+      response: errorResponse("Link your Minecraft account before managing cosmetics.", 409),
+    };
+  }
+  await grantAlphaCape(env, identity.player_uuid);
+  return { playerUuid: identity.player_uuid };
+}
+
+async function grantAlphaCape(env, playerUuid) {
+  const cape = await env.DB.prepare(
+    "SELECT id FROM cosmetics WHERE id = ? AND slot = 'cape' AND enabled = 1"
+  )
+    .bind(ALPHA_CAPE_ID)
+    .first();
+  if (!cape) throw new Error("Alpha Cape is missing or disabled in the cosmetics catalog.");
+
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO cosmetic_ownership (player_uuid, cosmetic_id) VALUES (?, ?)"
+  )
+    .bind(playerUuid, ALPHA_CAPE_ID)
+    .run();
+}
+
+async function readMinecraftAccessToken(request) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    return { response: errorResponse("Send the Minecraft account link as JSON.", 415) };
+  }
+
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > 8192) {
+    return { response: errorResponse("Minecraft account link request is too large.", 413) };
+  }
+
+  let bodyText;
+  try {
+    bodyText = await request.text();
+  } catch {
+    return { response: errorResponse("Could not read the Minecraft account link.", 400) };
+  }
+  if (bodyText.length > 8192) {
+    return { response: errorResponse("Minecraft account link request is too large.", 413) };
+  }
+
+  let body;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return { response: errorResponse("Minecraft account link must be valid JSON.", 400) };
+  }
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    typeof body.minecraft_access_token !== "string" ||
+    !/^\S{16,4096}$/.test(body.minecraft_access_token)
+  ) {
+    return { response: errorResponse("Provide a valid Minecraft access token.", 400) };
+  }
+  return { accessToken: body.minecraft_access_token };
+}
+
+function minecraftVerifierConfig(env) {
+  const verifierSecret = env.MINECRAFT_VERIFIER_SECRET;
+  const verifierAddress = env.MINECRAFT_VERIFIER_URL;
+  if (!verifierSecret || verifierSecret.length < 32 || !verifierAddress) {
+    console.error("Minecraft identity verifier is not configured.");
+    return { response: errorResponse("Account verification is not configured.", 503) };
+  }
+
+  let verifierUrl;
+  try {
+    verifierUrl = new URL(verifierAddress);
+  } catch {
+    console.error("Minecraft identity verifier URL is invalid.");
+    return { response: errorResponse("Account verification is not configured.", 503) };
+  }
+  if (
+    verifierUrl.protocol !== "https:" ||
+    !verifierUrl.hostname ||
+    verifierUrl.username ||
+    verifierUrl.password ||
+    verifierUrl.search ||
+    verifierUrl.hash ||
+    verifierUrl.pathname !== "/verify"
+  ) {
+    console.error("Minecraft identity verifier URL must be an HTTPS /verify endpoint.");
+    return { response: errorResponse("Account verification is not configured.", 503) };
+  }
+
+  return { verifierSecret, verifierUrl };
+}
+
+async function wakeMinecraftVerifier(env) {
+  const config = minecraftVerifierConfig(env);
+  if (config.response) return config.response;
+
+  const healthUrl = new URL("/health", config.verifierUrl.origin);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 75000);
+  let response;
+  try {
+    response = await fetch(healthUrl, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+      redirect: "manual",
+    });
+  } catch {
+    console.warn("Minecraft identity verifier warm-up request failed.");
+    return errorResponse("Could not wake the account verification service.", 502);
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (!response.ok) {
+    console.warn(`Minecraft identity verifier health check returned HTTP ${response.status}.`);
+    return errorResponse("Account verification service is unavailable.", 502);
+  }
+
+  let health;
+  try {
+    health = await response.json();
+  } catch {
+    console.warn("Minecraft identity verifier health check returned invalid JSON.");
+    return errorResponse("Account verification service returned an invalid response.", 502);
+  }
+  if (!health || health.ok !== true) {
+    console.warn("Minecraft identity verifier health check returned an unexpected response.");
+    return errorResponse("Account verification service returned an invalid response.", 502);
+  }
+
+  return Response.json({ ok: true });
+}
+
+async function verifyMinecraftAccessToken(accessToken, env) {
+  const config = minecraftVerifierConfig(env);
+  if (config.response) return config;
+  const { verifierSecret, verifierUrl } = config;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 90000);
+  let response;
+  try {
+    response = await fetch(verifierUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${verifierSecret}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ access_token: accessToken }),
+      signal: controller.signal,
+      redirect: "manual",
+    });
+  } catch {
+    console.warn("Minecraft identity verifier request failed.");
+    return { response: errorResponse("Could not reach the account verification service.", 502) };
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  let verification;
+  try {
+    verification = await response.json();
+  } catch {
+    console.warn(`Minecraft identity verifier returned invalid JSON (HTTP ${response.status}).`);
+    return { response: errorResponse("Account verification service returned an invalid response.", 502) };
+  }
+
+  if (response.status === 403) {
+    console.error("Minecraft identity verifier rejected the Worker credentials.");
+    return {
+      response: errorResponse("Account verification service rejected its credentials.", 502),
+    };
+  }
+  if (response.status === 401) {
+    return { response: errorResponse("The Minecraft session expired. Sign in again.", 401) };
+  }
+  if (response.status === 503) {
+    return { response: errorResponse("Minecraft account verification is temporarily rate-limited.", 503) };
+  }
+  if (!response.ok) {
+    if (
+      response.status === 502 &&
+      verification &&
+      verification.error === "Minecraft refused the account verification request (HTTP 403)."
+    ) {
+      console.warn("Minecraft profile verification was forbidden (HTTP 403).");
+      return {
+        response: errorResponse("Minecraft refused the account verification request (HTTP 403).", 502),
+      };
+    }
+    console.warn(`Minecraft identity verifier returned HTTP ${response.status}.`);
+    return {
+      response: errorResponse("Account verification service is unavailable.", 502),
+    };
+  }
+
+  if (
+    !verification ||
+    typeof verification.player_uuid !== "string" ||
+    !/^[0-9a-f]{32}$/i.test(verification.player_uuid) ||
+    !Array.isArray(verification.capes) ||
+    verification.capes.length > 100
+  ) {
+    console.warn("Minecraft identity verifier returned an invalid player ID.");
+    return { response: errorResponse("Account verification service returned an invalid player ID.", 502) };
+  }
+
+  const capes = [];
+  for (const cape of verification.capes) {
+    if (
+      !cape ||
+      typeof cape.cape_id !== "string" ||
+      !MINECRAFT_CAPE_ID.test(cape.cape_id) ||
+      typeof cape.alias !== "string" ||
+      typeof cape.asset_url !== "string" ||
+      !MINECRAFT_CAPE_URL.test(cape.asset_url)
+    ) {
+      return { response: errorResponse("Account verification service returned invalid cape details.", 502) };
+    }
+    capes.push({
+      capeId: cape.cape_id.toLowerCase(),
+      alias: cape.alias.slice(0, 80),
+      assetUrl: cape.asset_url.replace(/\/$/, "").toLowerCase(),
+    });
+  }
+
+  return { playerUuid: verification.player_uuid.toLowerCase(), capes };
+}
+
+async function saveVerifiedMinecraftCapeInventory(env, playerUuid, capes) {
+  const statements = [
+    env.DB.prepare("DELETE FROM player_minecraft_cape_ownership WHERE player_uuid = ?")
+      .bind(playerUuid),
+    ...capes.map((cape) => env.DB.prepare(`
+      INSERT INTO player_minecraft_cape_ownership (player_uuid, cape_id, alias, asset_url)
+      VALUES (?, ?, ?, ?)
+    `).bind(playerUuid, cape.capeId, cape.alias, cape.assetUrl)),
+    env.DB.prepare(`
+      INSERT INTO player_minecraft_cape_syncs (player_uuid, synced_at)
+      VALUES (?, CURRENT_TIMESTAMP)
+      ON CONFLICT(player_uuid) DO UPDATE SET synced_at = CURRENT_TIMESTAMP
+    `).bind(playerUuid),
+    env.DB.prepare(`
+      DELETE FROM player_minecraft_capes
+      WHERE player_uuid = ? AND NOT EXISTS (
+        SELECT 1 FROM player_minecraft_cape_ownership owned
+        WHERE owned.player_uuid = ? AND owned.cape_id = player_minecraft_capes.cape_id
+      )
+    `).bind(playerUuid, playerUuid),
+  ];
+  await env.DB.batch(statements);
+}
+
+async function linkMinecraftIdentity(request, env, microsoftSub) {
+  const existing = await env.DB.prepare(
+    "SELECT player_uuid FROM player_identities WHERE microsoft_sub = ?"
+  )
+    .bind(microsoftSub)
+    .first();
+  if (existing) {
+    await grantAlphaCape(env, existing.player_uuid);
+    return Response.json({ ok: true, player_uuid: existing.player_uuid });
+  }
+
+  const input = await readMinecraftAccessToken(request);
+  if (input.response) return input.response;
+
+  const attempt = await env.DB.prepare(`
+    INSERT INTO identity_link_attempts (microsoft_sub, attempted_at)
+    VALUES (?, unixepoch())
+    ON CONFLICT(microsoft_sub) DO UPDATE SET attempted_at = unixepoch()
+    WHERE identity_link_attempts.attempted_at <= unixepoch() - 60
+  `)
+    .bind(microsoftSub)
+    .run();
+  if (attempt.meta.changes === 0) {
+    return errorResponse("Please wait a minute before trying to link again.", 429);
+  }
+
+  const verified = await verifyMinecraftAccessToken(input.accessToken, env);
+  if (verified.response) return verified.response;
+
+  const owner = await env.DB.prepare(
+    "SELECT microsoft_sub FROM player_identities WHERE player_uuid = ?"
+  )
+    .bind(verified.playerUuid)
+    .first();
+  if (owner && owner.microsoft_sub !== microsoftSub) {
+    return errorResponse("This Minecraft account is already linked to another Microsoft account.", 409);
+  }
+
+  await env.DB.prepare(`
+    INSERT OR IGNORE INTO player_identities (microsoft_sub, player_uuid, created_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+  `)
+    .bind(microsoftSub, verified.playerUuid)
+    .run();
+
+  const linked = await env.DB.prepare(
+    "SELECT player_uuid FROM player_identities WHERE microsoft_sub = ?"
+  )
+    .bind(microsoftSub)
+    .first();
+  if (!linked || linked.player_uuid !== verified.playerUuid) {
+    return errorResponse("This Minecraft account is already linked to another Microsoft account.", 409);
+  }
+
+  await grantAlphaCape(env, linked.player_uuid);
+  await saveVerifiedMinecraftCapeInventory(env, linked.player_uuid, verified.capes);
+  return Response.json({ ok: true, player_uuid: linked.player_uuid });
+}
+
+async function readCosmeticId(request) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    return { response: errorResponse("Send cosmetic details as JSON.", 415) };
+  }
+
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > 1024) {
+    return { response: errorResponse("Cosmetic request is too large.", 413) };
+  }
+
+  let bodyText;
+  try {
+    bodyText = await request.text();
+  } catch {
+    return { response: errorResponse("Could not read the cosmetic request.", 400) };
+  }
+  if (bodyText.length > 1024) {
+    return { response: errorResponse("Cosmetic request is too large.", 413) };
+  }
+
+  let body;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return { response: errorResponse("Cosmetic request must be valid JSON.", 400) };
+  }
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body) ||
+    typeof body.cosmetic_id !== "string" ||
+    !COSMETIC_ID.test(body.cosmetic_id)
+  ) {
+    return { response: errorResponse("Provide a valid cosmetic ID.", 400) };
+  }
+  return { cosmeticId: body.cosmetic_id };
+}
+
+async function readMinecraftCapeSelection(request) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    return { response: errorResponse("Send Minecraft cape details as JSON.", 415) };
+  }
+
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(contentLength) && contentLength > 4096) {
+    return { response: errorResponse("Minecraft cape request is too large.", 413) };
+  }
+
+  let bodyText;
+  try {
+    bodyText = await request.text();
+  } catch {
+    return { response: errorResponse("Could not read the Minecraft cape request.", 400) };
+  }
+  if (bodyText.length > 4096) {
+    return { response: errorResponse("Minecraft cape request is too large.", 413) };
+  }
+
+  let body;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return { response: errorResponse("Minecraft cape request must be valid JSON.", 400) };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { response: errorResponse("Provide a valid Minecraft cape selection.", 400) };
+  }
+  if (body.action === "unequip") {
+    if (Object.keys(body).some((key) => key !== "action")) {
+      return { response: errorResponse("Minecraft cape request contains unsupported fields.", 400) };
+    }
+    return { action: "unequip" };
+  }
+  if (
+    body.action !== "equip" ||
+    typeof body.cape_id !== "string" ||
+    !MINECRAFT_CAPE_ID.test(body.cape_id) ||
+    typeof body.asset_url !== "string" ||
+    !MINECRAFT_CAPE_URL.test(body.asset_url)
+  ) {
+    return { response: errorResponse("Provide a valid Minecraft cape.", 400) };
+  }
+  if (Object.keys(body).some((key) => !["action", "cape_id", "asset_url"].includes(key))) {
+    return { response: errorResponse("Minecraft cape request contains unsupported fields.", 400) };
+  }
+  return {
+    action: "equip",
+    capeId: body.cape_id.toLowerCase(),
+    assetUrl: body.asset_url.replace(/\/$/, "").toLowerCase(),
+  };
+}
+
+async function refreshMinecraftCapeInventory(request, env, playerUuid) {
+  const input = await readMinecraftAccessToken(request);
+  if (input.response) return input.response;
+  const verified = await verifyMinecraftAccessToken(input.accessToken, env);
+  if (verified.response) return verified.response;
+  if (verified.playerUuid !== playerUuid) {
+    return errorResponse("The Minecraft session does not match the linked account.", 403);
+  }
+  await saveVerifiedMinecraftCapeInventory(env, playerUuid, verified.capes);
+  return Response.json({ ok: true });
+}
+
+async function ownedEnabledCosmetic(env, playerUuid, cosmeticId) {
+  const cosmetic = await env.DB.prepare(
+    "SELECT id, slot FROM cosmetics WHERE id = ? AND enabled = 1"
+  )
+    .bind(cosmeticId)
+    .first();
+  if (!cosmetic) return { response: errorResponse("Cosmetic is unavailable.", 404) };
+
+  const ownership = await env.DB.prepare(
+    "SELECT 1 AS owned FROM cosmetic_ownership WHERE player_uuid = ? AND cosmetic_id = ?"
+  )
+    .bind(playerUuid, cosmeticId)
+    .first();
+  if (!ownership) return { response: errorResponse("You do not own this cosmetic.", 403) };
+  return { cosmetic };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/health") {
+      await env.DB.prepare("SELECT 1").first();
+      return Response.json({ ok: true });
+    }
+
+    if (request.method === "GET" && url.pathname.startsWith("/assets/")) {
+      const key = url.pathname.slice("/assets/".length);
+
+      // Serve image files only; this route does not allow uploads or deletion.
+      if (!/^[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(key)) {
+        return new Response("Not found", { status: 404 });
+      }
+
+      const object = await env.ASSETS.get(key);
+      if (!object) return new Response("Not found", { status: 404 });
+
+      const headers = new Headers();
+      object.writeHttpMetadata(headers);
+      headers.set("Cache-Control", "public, max-age=3600");
+      headers.set("etag", object.httpEtag);
+
+      return new Response(object.body, { headers });
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/cosmetics/warmup") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await env.DB.prepare(
+        "SELECT player_uuid FROM player_identities WHERE microsoft_sub = ?"
+      )
+        .bind(auth.microsoftSub)
+        .first();
+      if (identity) {
+        await grantAlphaCape(env, identity.player_uuid);
+        return Response.json({ ok: true });
+      }
+      return wakeMinecraftVerifier(env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/cosmetics/link") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await env.DB.prepare(
+        "SELECT player_uuid FROM player_identities WHERE microsoft_sub = ?"
+      )
+        .bind(auth.microsoftSub)
+        .first();
+      if (!identity) return errorResponse("Minecraft account is not linked.", 404);
+      await grantAlphaCape(env, identity.player_uuid);
+      return Response.json({ ok: true, player_uuid: identity.player_uuid });
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/cosmetics/balance") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await env.DB.prepare(
+        "SELECT bolts FROM player_identities WHERE microsoft_sub = ?"
+      )
+        .bind(auth.microsoftSub)
+        .first();
+      if (!identity) {
+        return errorResponse("Link your Minecraft account before viewing your Bolts balance.", 409);
+      }
+      return Response.json(
+        { bolts: identity.bolts },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (request.method === "POST" && url.pathname === "/v1/cosmetics/link") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      return linkMinecraftIdentity(request, env, auth.microsoftSub);
+    }
+
+    if (url.pathname === "/v1/cosmetics/minecraft-cape" && request.method === "GET") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await linkedPlayerUuid(env, auth.microsoftSub);
+      if (identity.response) return identity.response;
+
+      const selected = await env.DB.prepare(
+        "SELECT cape_id, asset_url FROM player_minecraft_capes WHERE player_uuid = ?"
+      )
+        .bind(identity.playerUuid)
+        .first();
+      const sync = await env.DB.prepare(
+        "SELECT synced_at FROM player_minecraft_cape_syncs WHERE player_uuid = ?"
+      )
+        .bind(identity.playerUuid)
+        .first();
+      const inventory = await env.DB.prepare(`
+        SELECT cape_id, alias, asset_url FROM player_minecraft_cape_ownership
+        WHERE player_uuid = ? ORDER BY alias, cape_id LIMIT 100
+      `)
+        .bind(identity.playerUuid)
+        .all();
+      const fresh = sync && Date.parse(`${sync.synced_at}Z`) >= Date.now() - MINECRAFT_CAPE_CACHE_HOURS * 60 * 60 * 1000;
+      return Response.json(
+        {
+          cape_id: selected?.cape_id ?? null,
+          asset_url: selected?.asset_url ?? null,
+          capes: inventory.results,
+          refresh_required: !fresh,
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (url.pathname === "/v1/cosmetics/minecraft-cape/refresh" && request.method === "POST") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await linkedPlayerUuid(env, auth.microsoftSub);
+      if (identity.response) return identity.response;
+      const sync = await env.DB.prepare(
+        "SELECT synced_at FROM player_minecraft_cape_syncs WHERE player_uuid = ?"
+      )
+        .bind(identity.playerUuid)
+        .first();
+      const fresh = sync && Date.parse(`${sync.synced_at}Z`) >= Date.now() - MINECRAFT_CAPE_CACHE_HOURS * 60 * 60 * 1000;
+      if (fresh) return Response.json({ ok: true, cached: true });
+      return refreshMinecraftCapeInventory(request, env, identity.playerUuid);
+    }
+
+    if (url.pathname === "/v1/cosmetics/minecraft-cape" && request.method === "POST") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await linkedPlayerUuid(env, auth.microsoftSub);
+      if (identity.response) return identity.response;
+
+      const input = await readMinecraftCapeSelection(request);
+      if (input.response) return input.response;
+      if (input.action === "unequip") {
+        await env.DB.prepare("DELETE FROM player_minecraft_capes WHERE player_uuid = ?")
+          .bind(identity.playerUuid)
+          .run();
+        return Response.json({ ok: true });
+      }
+
+      const ownership = await env.DB.prepare(`
+        SELECT 1 AS owned FROM player_minecraft_cape_ownership
+        WHERE player_uuid = ? AND cape_id = ? AND asset_url = ?
+      `)
+        .bind(identity.playerUuid, input.capeId, input.assetUrl)
+        .first();
+      if (!ownership) {
+        return errorResponse("This Minecraft cape is not in your verified cape collection.", 403);
+      }
+
+      await env.DB.prepare("DELETE FROM equipped_cosmetics WHERE player_uuid = ? AND slot = 'cape'")
+        .bind(identity.playerUuid)
+        .run();
+      await env.DB.prepare(`
+        INSERT INTO player_minecraft_capes (player_uuid, cape_id, asset_url, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(player_uuid) DO UPDATE SET
+          cape_id = excluded.cape_id,
+          asset_url = excluded.asset_url,
+          updated_at = CURRENT_TIMESTAMP
+      `)
+        .bind(identity.playerUuid, input.capeId, input.assetUrl)
+        .run();
+      return Response.json({ ok: true });
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/cosmetics/wardrobe") {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await linkedPlayerUuid(env, auth.microsoftSub);
+      if (identity.response) return identity.response;
+
+      const { results } = await env.DB.prepare(`
+        SELECT c.id AS cosmetic_id, c.slot, c.asset_url,
+               CASE WHEN e.cosmetic_id IS NULL THEN 0 ELSE 1 END AS equipped
+        FROM cosmetic_ownership o
+        JOIN cosmetics c ON c.id = o.cosmetic_id AND c.enabled = 1
+        LEFT JOIN equipped_cosmetics e
+          ON e.player_uuid = o.player_uuid
+          AND e.slot = c.slot
+          AND e.cosmetic_id = c.id
+        WHERE o.player_uuid = ?
+        ORDER BY c.slot, c.id
+        LIMIT 100
+      `)
+        .bind(identity.playerUuid)
+        .all();
+
+      return Response.json({
+        cosmetics: results.map((item) => ({
+          cosmetic_id: item.cosmetic_id,
+          slot: item.slot,
+          asset_url: item.asset_url,
+          equipped: item.equipped === 1,
+        })),
+      });
+    }
+
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/v1/cosmetics/equip" || url.pathname === "/v1/cosmetics/unequip")
+    ) {
+      const auth = await authenticateMicrosoftUser(request, env);
+      if (auth.response) return auth.response;
+      const identity = await linkedPlayerUuid(env, auth.microsoftSub);
+      if (identity.response) return identity.response;
+
+      const input = await readCosmeticId(request);
+      if (input.response) return input.response;
+
+      const owned = await ownedEnabledCosmetic(env, identity.playerUuid, input.cosmeticId);
+      if (owned.response) return owned.response;
+
+      if (url.pathname === "/v1/cosmetics/equip") {
+        if (owned.cosmetic.slot === "cape") {
+          await env.DB.prepare("DELETE FROM player_minecraft_capes WHERE player_uuid = ?")
+            .bind(identity.playerUuid)
+            .run();
+        }
+        await env.DB.prepare(`
+          INSERT INTO equipped_cosmetics (player_uuid, slot, cosmetic_id, updated_at)
+          VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(player_uuid, slot) DO UPDATE SET
+            cosmetic_id = excluded.cosmetic_id,
+            updated_at = CURRENT_TIMESTAMP
+        `)
+          .bind(identity.playerUuid, owned.cosmetic.slot, owned.cosmetic.id)
+          .run();
+      } else {
+        await env.DB.prepare(`
+          DELETE FROM equipped_cosmetics
+          WHERE player_uuid = ? AND slot = ? AND cosmetic_id = ?
+        `)
+          .bind(identity.playerUuid, owned.cosmetic.slot, owned.cosmetic.id)
+          .run();
+      }
+
+      return Response.json({ ok: true });
+    }
+
+    if (request.method !== "GET" || url.pathname !== "/v1/cosmetics/equipped") {
+      return new Response("Not found", { status: 404 });
+    }
+
+    const rawUuids = (url.searchParams.get("uuids") || "")
+      .split(",")
+      .map((uuid) => uuid.trim())
+      .filter(Boolean);
+
+    if (
+      rawUuids.length < 1 ||
+      rawUuids.length > 50 ||
+      rawUuids.some((uuid) => !UUID.test(uuid))
+    ) {
+      return Response.json(
+        { error: "Provide 1 to 50 valid Minecraft UUIDs." },
+        { status: 400 }
+      );
+    }
+
+    const uuids = [...new Set(
+      rawUuids.map((uuid) => uuid.replace(/-/g, "").toLowerCase())
+    )];
+    const placeholders = uuids.map(() => "?").join(",");
+    const { results } = await env.DB.prepare(`
+      SELECT e.player_uuid, e.slot, c.id AS cosmetic_id, c.asset_url
+      FROM equipped_cosmetics e
+      JOIN cosmetics c ON c.id = e.cosmetic_id
+      WHERE e.player_uuid IN (${placeholders}) AND c.enabled = 1
+      UNION ALL
+      SELECT player_uuid, 'cape' AS slot, 'minecraft-cape' AS cosmetic_id, asset_url
+      FROM player_minecraft_capes
+      WHERE player_uuid IN (${placeholders})
+    `).bind(...uuids, ...uuids).all();
+
+    return Response.json(
+      { cosmetics: results },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  },
+};

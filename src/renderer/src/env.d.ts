@@ -124,6 +124,7 @@ declare global {
     skinUrl: string | null
     skinModel: SkinModel | null
     capeId: string | null
+    wingsId: string | null
   }
 
   interface SavedOutfit extends OutfitAppearance {

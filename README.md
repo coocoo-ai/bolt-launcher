@@ -50,7 +50,7 @@ Then it sets up Fabric and installs the profile's mods from Modrinth into the pr
 - The newest release for the profile's Minecraft version is chosen, and required dependencies are added automatically.
 - Every download is checked against the hash Modrinth publishes, and rejected if it doesn't match.
 - Fabric API is installed for Fabric profiles, and Mod Menu is installed for custom profiles.
-- Bolt Client's built-in mods for Minecraft 1.21.4, 1.21.5, 1.21.6, 1.21.7, 1.21.8, 1.21.9, 1.21.10, and 1.21.11 are bundled with the launcher; the matching JAR is installed for the selected version. Sodium remains selectable in its profile.
+- Bolt Client's built-in mod is bundled for Minecraft 1.20.1, 1.21, 1.21.1, 1.21.2, 1.21.3, 1.21.4, 1.21.5, 1.21.6, 1.21.7, 1.21.8, 1.21.9, 1.21.10, 1.21.11, 26.1, 26.2, and 26.3. The matching JAR is installed for the selected version. Sodium remains selectable in the Bolt Client profile.
 - Bolt Client settings are shared between the version-specific instances, so changes carry over when switching Minecraft versions.
 - Mods with no version for that Minecraft version are skipped, and the launcher tells you which.
 - Only files the launcher installed itself are ever removed. Mods you add by hand stay.
@@ -82,5 +82,5 @@ On a Windows x64 development machine, install dependencies with `npm install`, t
 npm run package:win
 ```
 
-The command builds the app and creates a per-user NSIS installer under `release/`, named like `Bolt-Launcher-Setup-0.1.0-x64.exe`. The installer adds Start Menu and desktop shortcuts and can be installed over an earlier alpha build. Windows may show an unknown-publisher warning until the launcher is code-signed. This NSIS build has no automatic updater, so testers need a new installer for each update.
+The command builds the app and creates a per-user NSIS installer under `release/`, named like `Bolt-Launcher-Setup-0.1.1-x64.exe`. The installer adds Start Menu and desktop shortcuts and can be installed over an earlier alpha build. Windows may show an unknown-publisher warning until the launcher is code-signed. Released builds check the GitHub Releases page for updates when they start.
 

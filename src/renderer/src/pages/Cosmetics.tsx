@@ -9,7 +9,7 @@ interface Props {
 
 interface CapeDisplayEntry {
   id: string
-  slot: 'cape'
+  slot: 'cape' | 'wings' | 'pet'
   assetUrl: string
   equipped: boolean
   source: 'bolt' | 'minecraft'
@@ -343,22 +343,28 @@ function CapeCube({ assetUrl }: { assetUrl: string }) {
 function PlayerModel({
   skinUrl,
   skinModel,
-  capeUrl
+  capeUrl,
+  wings,
+  petUrl
 }: {
   skinUrl?: string
   skinModel?: LauncherAccount['skinModel']
   capeUrl?: string
+  wings?: boolean
+  petUrl?: string
 }) {
   const modelParts = skinModel === 'slim' ? SLIM_SKIN_MODEL : SKIN_MODEL
   return (
     <>
       {capeUrl && <CapeCube assetUrl={capeUrl} />}
+      {wings && <MechanicalWings />}
       {modelParts.map((part) => (
         <SkinCube key={`${part.name}-base`} skinUrl={skinUrl} part={part} outer={false} />
       ))}
       {modelParts.map((part) => (
         <SkinCube key={`${part.name}-outer`} skinUrl={skinUrl} part={part} outer />
       ))}
+      {petUrl && <GubbyPetPreview assetUrl={petUrl} />}
     </>
   )
 }
@@ -373,6 +379,8 @@ function PlayerPreview({
   const [camera, setCamera] = useState({ yaw: -20, pitch: -6 })
   const [dragging, setDragging] = useState(false)
   const cape = cosmetics.find((cosmetic) => cosmetic.slot === 'cape')
+  const wings = cosmetics.some((cosmetic) => cosmetic.slot === 'wings')
+  const pet = cosmetics.find((cosmetic) => cosmetic.slot === 'pet')
   const dragStart = useRef<{
     pointerId: number
     x: number
@@ -442,8 +450,89 @@ function PlayerPreview({
             skinUrl={account.skinUrl}
             skinModel={account.skinModel}
             capeUrl={cape?.assetUrl}
+            wings={wings}
+            petUrl={pet?.assetUrl}
           />
         </div>
+      </div>
+    </div>
+  )
+}
+
+function GubbyCube({ assetUrl }: { assetUrl: string }) {
+  const depth = 24
+  const side = 'absolute border border-[#c7e3ee] bg-[#ecf8fc]'
+  const faceStyle = {
+    backgroundImage: `url("${assetUrl}")`,
+    backgroundSize: '128px 128px',
+    backgroundPosition: '-24px 0',
+    imageRendering: 'pixelated' as const
+  }
+  return (
+    <div className="relative h-9 w-9 [transform-style:preserve-3d]" aria-hidden="true">
+      <div className="absolute inset-0 border border-[#c7e3ee] bg-[#ecf8fc] shadow-[0_3px_8px_#0005]" style={{ transform: `translateZ(${depth / 2}px)`, ...faceStyle }} />
+      <div className={`${side} inset-0`} style={{ transform: `rotateY(180deg) translateZ(${depth / 2}px)` }} />
+      <div className={`${side} left-[7.5px] top-0 h-full`} style={{ width: depth, transform: 'rotateY(-90deg) translateZ(18px)' }} />
+      <div className={`${side} left-[7.5px] top-0 h-full`} style={{ width: depth, transform: 'rotateY(90deg) translateZ(18px)' }} />
+      <div className={`${side} left-0 top-[7.5px] w-full`} style={{ height: depth, transform: 'rotateX(90deg) translateZ(18px)' }} />
+      <div className={`${side} left-0 top-[7.5px] w-full`} style={{ height: depth, transform: 'rotateX(-90deg) translateZ(18px)' }} />
+    </div>
+  )
+}
+
+function GubbyPetPreview({ assetUrl }: { assetUrl: string }) {
+  return (
+    <div className="absolute left-1/2 top-[-48px] z-10 -translate-x-1/2 [transform-style:preserve-3d]" aria-label="Gubby pet">
+      <GubbyCube assetUrl={assetUrl} />
+    </div>
+  )
+}
+
+function GubbyCardArtwork({ assetUrl }: { assetUrl: string }) {
+  return (
+    <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink [perspective:500px]">
+      <div className="[transform:rotateY(-20deg)_rotateX(-8deg)] [transform-style:preserve-3d]">
+        <GubbyCube assetUrl={assetUrl} />
+      </div>
+    </div>
+  )
+}
+
+function MechanicalWings() {
+  const depth = 8
+  const plateClass = 'absolute [transform-style:preserve-3d]'
+  const frontClass = 'absolute inset-0 border border-[#9a6b2d] bg-[#252529] shadow-[inset_0_0_0_2px_#42311c,inset_0_3px_0_#57401f]'
+  const sideClass = 'absolute border border-[#765323] bg-[#49351d]'
+
+  function plate(width: number, height: number, left: number, top: number) {
+    return (
+      <div className={plateClass} style={{ width, height, left, top }} aria-hidden="true">
+        <div className={frontClass} style={{ transform: `translateZ(${depth / 2}px)` }}>
+          <span className="absolute left-1/2 top-1 h-1 w-1 -translate-x-1/2 bg-[#d0a04a]" />
+          <span className="absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 bg-[#d0a04a]" />
+        </div>
+        <div className={frontClass} style={{ transform: `rotateY(180deg) translateZ(${depth / 2}px)` }} />
+        <div className={`${sideClass} top-0 h-full`} style={{ width: depth, left: (width - depth) / 2, transform: `rotateY(-90deg) translateZ(${width / 2}px)` }} />
+        <div className={`${sideClass} top-0 h-full`} style={{ width: depth, left: (width - depth) / 2, transform: `rotateY(90deg) translateZ(${width / 2}px)` }} />
+        <div className={`${sideClass} left-0 w-full`} style={{ height: depth, top: (height - depth) / 2, transform: `rotateX(90deg) translateZ(${height / 2}px)` }} />
+        <div className={`${sideClass} left-0 w-full`} style={{ height: depth, top: (height - depth) / 2, transform: `rotateX(-90deg) translateZ(${height / 2}px)` }} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="absolute left-1/2 top-[88px] z-0 h-0 w-0 -translate-x-1/2 [transform-style:preserve-3d]" aria-hidden="true">
+      <div className="absolute left-[20px] top-0 h-[52px] w-0 [transform-style:preserve-3d]" style={{ transform: 'translateZ(-20px) rotate(14deg)' }}>
+        <div className="absolute left-0 top-[-10px] h-[21px] w-[10px] border border-[#9a6b2d] bg-[#49351d]" />
+        {plate(17, 38, 12, -8)}
+        {plate(17, 38, 30, -2)}
+        {plate(22, 35, 48, 4)}
+      </div>
+      <div className="absolute right-[20px] top-0 h-[52px] w-0 [transform-style:preserve-3d]" style={{ transform: 'translateZ(-20px) rotate(-14deg)' }}>
+        <div className="absolute right-0 top-[-10px] h-[21px] w-[10px] border border-[#9a6b2d] bg-[#49351d]" />
+        {plate(17, 38, -29, -8)}
+        {plate(17, 38, -47, -2)}
+        {plate(22, 35, -70, 4)}
       </div>
     </div>
   )
@@ -633,12 +722,14 @@ function AvatarArtwork({
   skinUrl,
   skinModel,
   capeUrl,
+  wings,
   label
 }: {
   cacheKey: string
   skinUrl?: string
   skinModel?: LauncherAccount['skinModel']
   capeUrl?: string
+  wings?: boolean
   label: string
 }) {
   const [snapshot, setSnapshot] = useState<string | null>(null)
@@ -648,7 +739,7 @@ function AvatarArtwork({
   const [capeLoaded, setCapeLoaded] = useState(!capeUrl)
   const [captureError, setCaptureError] = useState(false)
   const previewRef = useRef<HTMLDivElement>(null)
-  const snapshotKey = `${cacheKey}:geometry-v6`
+  const snapshotKey = `${cacheKey}:geometry-v8:wings-${wings ? '1' : '0'}`
 
   useEffect(() => {
     let active = true
@@ -790,7 +881,7 @@ function AvatarArtwork({
                   className="absolute inset-0 [transform-style:preserve-3d]"
                   style={{ transform: 'rotateX(-6deg) rotateY(20deg)' }}
                 >
-                  <PlayerModel skinUrl={skinUrl} skinModel={skinModel} capeUrl={capeUrl} />
+                  <PlayerModel skinUrl={skinUrl} skinModel={skinModel} capeUrl={capeUrl} wings={wings} />
                 </div>
               </div>
             </>
@@ -838,7 +929,7 @@ function BoltSymbol() {
 export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
   const [cosmetics, setCosmetics] = useState<OwnedCosmetic[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'equipped' | 'capes' | 'skins' | 'outfits'>('equipped')
+  const [activeTab, setActiveTab] = useState<'equipped' | 'capes' | 'wings' | 'pets' | 'skins' | 'outfits'>('equipped')
   const [skins, setSkins] = useState<SavedSkin[]>([])
   const [minecraftCapes, setMinecraftCapes] = useState<MinecraftCape[]>([])
   const [equippedMinecraftCapeId, setEquippedMinecraftCapeId] = useState<string | null>(null)
@@ -1059,6 +1150,25 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
     .filter((cosmetic) => cosmetic.slot === 'cape')
     .map((cosmetic) => ({
       ...cosmetic,
+      slot: 'cape' as const,
+      source: 'bolt',
+      name: cosmeticName(cosmetic.id),
+      cosmetic
+    }))
+  const boltWingCards: CapeDisplayEntry[] = cosmetics
+    .filter((cosmetic) => cosmetic.slot === 'wings')
+    .map((cosmetic) => ({
+      ...cosmetic,
+      slot: 'wings' as const,
+      source: 'bolt',
+      name: cosmeticName(cosmetic.id),
+      cosmetic
+    }))
+  const boltPetCards: CapeDisplayEntry[] = cosmetics
+    .filter((cosmetic) => cosmetic.slot === 'pet')
+    .map((cosmetic) => ({
+      ...cosmetic,
+      slot: 'pet' as const,
       source: 'bolt',
       name: cosmeticName(cosmetic.id),
       cosmetic
@@ -1071,10 +1181,16 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
     activeTab === 'equipped'
       ? [
           ...boltCapeCards.filter((cosmetic) => cosmetic.equipped),
+          ...boltWingCards.filter((cosmetic) => cosmetic.equipped),
+          ...boltPetCards.filter((cosmetic) => cosmetic.equipped),
           ...minecraftCapeCards.filter((cosmetic) => cosmetic.equipped)
         ]
       : activeTab === 'capes'
         ? [...boltCapeCards, ...minecraftCapeCards]
+        : activeTab === 'wings'
+          ? boltWingCards
+          : activeTab === 'pets'
+            ? boltPetCards
         : []
   const selected = visibleCosmetics.find((cosmetic) => cosmetic.id === selectedId) ?? visibleCosmetics[0]
   const selectedSkin = skins.find((skin) => skin.id === selectedSkinId)
@@ -1091,6 +1207,10 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
     activeTab === 'outfits' && selectedOutfit?.capeId
       ? cosmetics.find((cosmetic) => cosmetic.id === selectedOutfit.capeId)
       : undefined
+  const previewOutfitWings =
+    activeTab === 'outfits' && selectedOutfit?.wingsId
+      ? cosmetics.find((cosmetic) => cosmetic.id === selectedOutfit.wingsId)
+      : undefined
   const previewAccount =
     account && (previewSkin || previewOutfitSkin || selectedOutfit?.skinUrl)
       ? {
@@ -1101,11 +1221,14 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
       : account
   const previewCosmetics =
     activeTab === 'outfits' && selectedOutfit
-      ? previewOutfitCape
-        ? [previewOutfitCape]
-        : []
+      ? [previewOutfitCape, previewOutfitWings].filter((cosmetic): cosmetic is OwnedCosmetic => !!cosmetic)
       : [...equippedCosmetics, ...(minecraftPreviewCape ? [minecraftPreviewCape] : [])]
   const hasPreviewCape = activeTab === 'outfits' ? !!previewOutfitCape : hasEquippedCape
+  const hasPreviewWings = activeTab === 'outfits'
+    ? !!previewOutfitWings
+    : equippedCosmetics.some((cosmetic) => cosmetic.slot === 'wings')
+  const previewPet = equippedCosmetics.find((cosmetic) => cosmetic.slot === 'pet')
+  const hasPreviewPet = !!previewPet
 
   async function toggleCosmetic(cosmetic: CapeDisplayEntry) {
     if (mutationId || !account) return
@@ -1136,7 +1259,8 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
       skinId: savedSkin?.id ?? null,
       skinUrl: account?.skinUrl ?? null,
       skinModel: account?.skinModel ?? null,
-      capeId: cape?.id ?? null
+      capeId: cape?.id ?? null,
+      wingsId: equippedCosmetics.find((cosmetic) => cosmetic.slot === 'wings')?.id ?? null
     }
   }
 
@@ -1355,6 +1479,32 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
         </button>
         <button
           type="button"
+          aria-current={activeTab === 'wings' ? 'page' : undefined}
+          onClick={() => setActiveTab('wings')}
+          className={`mt-1.5 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
+            activeTab === 'wings'
+              ? 'border-brass/25 bg-brass/10 font-medium text-brass'
+              : 'border-transparent text-mute hover:border-line hover:bg-panel/60 hover:text-snow'
+          }`}
+        >
+          Wings
+          <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px]">{boltWingCards.length}</span>
+        </button>
+        <button
+          type="button"
+          aria-current={activeTab === 'pets' ? 'page' : undefined}
+          onClick={() => setActiveTab('pets')}
+          className={`mt-1.5 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
+            activeTab === 'pets'
+              ? 'border-brass/25 bg-brass/10 font-medium text-brass'
+              : 'border-transparent text-mute hover:border-line hover:bg-panel/60 hover:text-snow'
+          }`}
+        >
+          Pets
+          <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px]">{boltPetCards.length}</span>
+        </button>
+        <button
+          type="button"
           aria-current={activeTab === 'outfits' ? 'page' : undefined}
           onClick={() => setActiveTab('outfits')}
           className={`mt-1.5 flex w-full items-center justify-between rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors ${
@@ -1367,7 +1517,7 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
           <span className="rounded-full bg-raised px-1.5 py-0.5 text-[10px]">{outfits.length}</span>
         </button>
         <div className="mx-2 my-5 h-px bg-line" />
-        <p className="px-2 text-[11px] leading-relaxed text-mute">Manage Bolt capes and your Minecraft cape collection.</p>
+        <p className="px-2 text-[11px] leading-relaxed text-mute">Manage Bolt capes, wings, pets, and your Minecraft cape collection.</p>
       </aside>
 
       <section className="min-w-0 overflow-y-auto px-5 py-6">
@@ -1531,7 +1681,7 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg font-semibold">Saved outfits</h2>
-                <p className="mt-1 text-xs text-mute">Save your current skin and cape together, with a 3D preview.</p>
+                <p className="mt-1 text-xs text-mute">Save your current skin, cape, and wings together, with a 3D preview.</p>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -1569,6 +1719,9 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                   const outfitCape = outfit.capeId
                     ? cosmetics.find((cosmetic) => cosmetic.id === outfit.capeId)
                     : undefined
+                  const outfitWings = outfit.wingsId
+                    ? cosmetics.find((cosmetic) => cosmetic.id === outfit.wingsId)
+                    : undefined
                   return (
                     <article
                       key={outfit.id}
@@ -1588,6 +1741,7 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                           skinUrl={outfitSkin?.dataUrl ?? outfit.skinUrl ?? undefined}
                           skinModel={outfitSkin?.model ?? outfit.skinModel ?? account?.skinModel}
                           capeUrl={outfitCape?.assetUrl}
+                          wings={!!outfitWings}
                           label="Outfit"
                         />
                       </button>
@@ -1710,6 +1864,16 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                 Capes equipped here appear only to players using Bolt Client. Your Minecraft profile cape stays unchanged.
               </p>
             )}
+            {activeTab === 'wings' && (
+              <p className="mb-3 text-xs text-mute">
+                Mechanical wings appear on the backs of Bolt Client players who have them equipped.
+              </p>
+            )}
+            {activeTab === 'pets' && (
+              <p className="mb-3 text-xs text-mute">
+                Pets appear beside the heads of Bolt Client players who have them equipped.
+              </p>
+            )}
             {activeTab === 'capes' && minecraftCapeError && (
               <p role="alert" className="mb-3 rounded-lg border border-red-400/20 bg-red-950/20 px-3 py-2 text-xs text-red-200">
                 Could not load your Minecraft capes: {minecraftCapeError}
@@ -1731,6 +1895,14 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                   >
                     {cosmetic.slot === 'cape' ? (
                       <CapeArtwork assetUrl={cosmetic.assetUrl} skinModel={account?.skinModel} />
+                    ) : cosmetic.slot === 'wings' ? (
+                      <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink">
+                        <div className="relative h-[210px] w-[112px] scale-[0.9]">
+                          <MechanicalWings />
+                        </div>
+                      </div>
+                    ) : cosmetic.slot === 'pet' ? (
+                      <GubbyCardArtwork assetUrl={cosmetic.assetUrl} />
                     ) : (
                       <div className="grid aspect-[1.65] place-items-center bg-gradient-to-br from-raised via-panel to-ink">
                         <img src={cosmetic.assetUrl} alt="" className="max-h-32 max-w-full object-contain" />
@@ -1739,7 +1911,13 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                     <div className="px-4 py-3.5">
                       <h2 className="truncate font-display text-lg font-semibold">{cosmetic.name}</h2>
                       <p className="mt-0.5 text-xs text-mute">
-                        {cosmetic.source === 'minecraft' ? 'Minecraft cape · Bolt Client only' : 'Bolt cape · Bolt Client only'}
+                        {cosmetic.source === 'minecraft'
+                          ? 'Minecraft cape · Bolt Client only'
+                          : cosmetic.slot === 'wings'
+                            ? 'Bolt mechanical wings · Bolt Client only'
+                            : cosmetic.slot === 'pet'
+                              ? 'Bolt pet · Bolt Client only'
+                              : 'Bolt cape · Bolt Client only'}
                       </p>
                     </div>
                   </button>
@@ -1793,6 +1971,10 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                 ? cosmetics.length > 0
                   ? 'Nothing equipped yet'
                   : 'Your wardrobe is empty'
+                : activeTab === 'wings'
+                  ? 'No wings in your collection'
+                : activeTab === 'pets'
+                  ? 'No pets in your collection'
                 : minecraftCapeLoading
                   ? 'Loading your Minecraft capes…'
                 : 'No capes in your collection'}
@@ -1802,6 +1984,10 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                 ? cosmetics.length > 0
                   ? 'Choose Capes to browse your collection and equip one.'
                   : 'Cosmetics owned by your Minecraft account will show up here.'
+                : activeTab === 'wings'
+                  ? 'Mechanical wings owned by your Minecraft account will show up here.'
+                : activeTab === 'pets'
+                  ? 'Pets owned by your Minecraft account will show up here.'
                 : minecraftCapeError
                   ? minecraftCapeError
                   : 'Capes owned by your Minecraft account will show up here.'}
@@ -1816,9 +2002,9 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass/60">Preview</p>
             <h2 className="mt-1 font-display text-base font-semibold">Your player</h2>
           </div>
-          {hasPreviewCape && (
+          {(hasPreviewCape || hasPreviewWings || hasPreviewPet) && (
             <span className="rounded-full border border-brass/20 bg-brass/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-brass">
-              Cape on
+              {[hasPreviewCape && 'Cape', hasPreviewWings && 'Wings', hasPreviewPet && 'Gubby'].filter(Boolean).join(' + ')} on
             </span>
           )}
         </div>

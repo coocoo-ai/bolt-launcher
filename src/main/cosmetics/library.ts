@@ -21,6 +21,7 @@ export interface OutfitAppearance {
   skinUrl: string | null
   skinModel: SkinModel | null
   capeId: string | null
+  wingsId: string | null
 }
 
 export interface SavedOutfit extends OutfitAppearance {
@@ -131,6 +132,11 @@ function parseOutfit(value: unknown): SavedOutfit {
       value.capeId === null ||
       value.capeId === undefined ||
       (typeof value.capeId === 'string' && COSMETIC_ID.test(value.capeId))
+    ) ||
+    !(
+      value.wingsId === null ||
+      value.wingsId === undefined ||
+      (typeof value.wingsId === 'string' && COSMETIC_ID.test(value.wingsId))
     )
   ) {
     throw new Error('Saved outfit list contains invalid data.')
@@ -143,6 +149,7 @@ function parseOutfit(value: unknown): SavedOutfit {
     skinUrl: typeof value.skinUrl === 'string' ? value.skinUrl : null,
     skinModel: isSkinModel(value.skinModel) ? value.skinModel : null,
     capeId: typeof value.capeId === 'string' ? value.capeId : null,
+    wingsId: typeof value.wingsId === 'string' ? value.wingsId : null,
     updatedAt: value.updatedAt
   }
 }
@@ -185,11 +192,13 @@ function parseAppearance(value: unknown): OutfitAppearance {
   const skinUrl = value.skinUrl === null || value.skinUrl === undefined ? null : value.skinUrl
   const skinModel = value.skinModel === null || value.skinModel === undefined ? null : value.skinModel
   const capeId = value.capeId === null || value.capeId === undefined ? null : value.capeId
+  const wingsId = value.wingsId === null || value.wingsId === undefined ? null : value.wingsId
   if (
     !(skinId === null || (typeof skinId === 'string' && ID.test(skinId))) ||
     !(skinUrl === null || (typeof skinUrl === 'string' && SAFE_TEXTURE_URL.test(skinUrl))) ||
     !(skinModel === null || isSkinModel(skinModel)) ||
-    !(capeId === null || (typeof capeId === 'string' && COSMETIC_ID.test(capeId)))
+    !(capeId === null || (typeof capeId === 'string' && COSMETIC_ID.test(capeId))) ||
+    !(wingsId === null || (typeof wingsId === 'string' && COSMETIC_ID.test(wingsId)))
   ) {
     throw new Error('Invalid outfit appearance.')
   }
@@ -197,7 +206,8 @@ function parseAppearance(value: unknown): OutfitAppearance {
     skinId,
     skinUrl,
     skinModel,
-    capeId
+    capeId,
+    wingsId
   }
 }
 

@@ -242,18 +242,19 @@ export function registerCosmeticsIpc(): void {
       if (!outfit) throw new Error('The saved outfit no longer exists.')
       updatedAccount = await changeSkinForOutfit(playerUuid, outfitId)
       try {
-        if (outfit.capeId) {
-          await equipCosmetic(outfit.capeId)
-        } else {
-          const wardrobe = await fetchCosmeticWardrobe()
-          for (const cosmetic of wardrobe) {
-            if (cosmetic.slot === 'cape' && cosmetic.equipped) await unequipCosmetic(cosmetic.id)
+        const wardrobe = await fetchCosmeticWardrobe()
+        for (const [slot, selectedId] of [['cape', outfit.capeId], ['wings', outfit.wingsId]] as const) {
+          const equippedInSlot = wardrobe.filter((cosmetic) => cosmetic.slot === slot && cosmetic.equipped)
+          if (selectedId) {
+            await equipCosmetic(selectedId)
+          } else {
+            for (const cosmetic of equippedInSlot) await unequipCosmetic(cosmetic.id)
           }
         }
       } catch (error) {
         return {
           ok: false,
-          error: `${updatedAccount ? 'Skin applied, but ' : ''}could not update the cape: ${errorMessage(error)}`,
+          error: `${updatedAccount ? 'Skin applied, but ' : ''}could not update cosmetics: ${errorMessage(error)}`,
           ...(updatedAccount ? { account: updatedAccount } : {})
         }
       }

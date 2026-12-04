@@ -81,7 +81,7 @@ function parseEquippedCosmetics(value: unknown, playerUuid: string): EquippedCos
     if (!isString(entry.slot) || !isString(entry.cosmetic_id) || !COSMETIC_ID.test(entry.cosmetic_id)) {
       throw new Error('Cosmetics service returned invalid cosmetic details.')
     }
-    if (entry.slot !== 'cape') continue
+    if (entry.slot !== 'cape' && entry.slot !== 'wings' && entry.slot !== 'pet') continue
     cosmetics.push({
       id: entry.cosmetic_id,
       slot: entry.slot,
@@ -311,8 +311,9 @@ export async function fetchMinecraftCapeWardrobe(): Promise<MinecraftCapeWardrob
       assetUrl: entry.asset_url.replace(/\/$/, '').toLowerCase()
     }
   })
-  const equippedCapeId = isString(selected.cape_id)
-    ? capes.find((cape) => cape.id === selected.cape_id?.toLowerCase())?.id ?? null
+  const selectedCapeId = selected.cape_id
+  const equippedCapeId = isString(selectedCapeId)
+    ? capes.find((cape) => cape.id === selectedCapeId.toLowerCase())?.id ?? null
     : null
   return { capes, equippedCapeId }
 }
