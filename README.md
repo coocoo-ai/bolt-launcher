@@ -82,5 +82,5 @@ On a Windows x64 development machine, install dependencies with `npm install`, t
 npm run package:win
 ```
 
-The command builds the app and creates a per-user NSIS installer under `release/`, named like `Bolt-Launcher-Setup-0.1.1-x64.exe`. The installer adds Start Menu and desktop shortcuts and can be installed over an earlier alpha build. Windows may show an unknown-publisher warning until the launcher is code-signed. Released builds check the GitHub Releases page for updates when they start.
+The command builds the app and creates a per-user NSIS installer under `release/`, named like `Bolt-Launcher-Setup-0.1.2-x64.exe`. The installer adds Start Menu and desktop shortcuts and can be installed over an earlier alpha build. Windows may show an unknown-publisher warning until the launcher is code-signed. Released builds check the GitHub Releases page for updates when they start.
 
