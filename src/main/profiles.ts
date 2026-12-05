@@ -1,6 +1,7 @@
 import { app } from 'electron'
-import { readFileSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { profileInstanceDir } from './profileFolders'
 
 export interface StoredMod {
   name: string
@@ -103,7 +104,18 @@ export function loadProfiles(): StoredProfile[] {
 
 export function saveProfiles(raw: unknown): void {
   try {
-    writeFileSync(file(), JSON.stringify(sanitizeProfiles(raw), null, 2))
+    const previous = loadProfiles()
+    const next = sanitizeProfiles(raw)
+    const userDataPath = app.getPath('userData')
+    for (const profile of next) {
+      const oldProfile = previous.find((item) => item.id === profile.id)
+      const destination = profileInstanceDir(userDataPath, profile.id, next)
+      const source = oldProfile
+        ? profileInstanceDir(userDataPath, profile.id, previous)
+        : join(userDataPath, 'instances', profile.id.replace(/[^a-zA-Z0-9._-]/g, '_'))
+      if (source !== destination && existsSync(source) && !existsSync(destination)) renameSync(source, destination)
+    }
+    writeFileSync(file(), JSON.stringify(next, null, 2))
   } catch {
     // Not being able to save should never crash the launcher.
   }

@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron'
+import { mkdirSync } from 'fs'
+import { join } from 'path'
 import { AuthError } from '../auth/microsoft'
 import { loadProfiles, saveProfiles } from '../profiles'
 import { instanceDir } from '../paths'
@@ -74,6 +76,25 @@ export function registerGameIpc(): void {
 
   ipcMain.handle('profiles:get', () => loadProfiles())
   ipcMain.handle('profiles:set', (_event, profiles) => saveProfiles(profiles))
+  ipcMain.handle('profiles:open-folder', async (_event, profileId) => {
+    if (typeof profileId !== 'string' || !/^[a-zA-Z0-9._-]{1,120}$/.test(profileId)) {
+      return { ok: false, error: 'Invalid profile.' }
+    }
+    if (!loadProfiles().some((profile) => profile.id === profileId)) {
+      return { ok: false, error: 'Profile not found.' }
+    }
+
+    try {
+      const folder = instanceDir(profileId)
+      mkdirSync(folder, { recursive: true })
+      mkdirSync(join(folder, 'mods'), { recursive: true })
+      mkdirSync(join(folder, 'resourcepacks'), { recursive: true })
+      const error = await shell.openPath(folder)
+      return error ? { ok: false, error } : { ok: true }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Could not open the profile folder.' }
+    }
+  })
   ipcMain.handle('profiles:import-mrpack', async (event, req) => {
     if (
       typeof req?.profileId !== 'string' ||

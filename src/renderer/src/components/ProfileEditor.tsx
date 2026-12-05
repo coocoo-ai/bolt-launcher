@@ -31,6 +31,9 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
   // 'edit' shows the profile and its mods. 'add' is the page for finding more mods.
   const [view, setView] = useState<'edit' | 'add'>('edit')
   const [detailTarget, setDetailTarget] = useState<ModDetailTarget | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [folderError, setFolderError] = useState<string | null>(null)
+  const moreMenuRef = useRef<HTMLDivElement>(null)
   const profileRef = useRef(profile)
   profileRef.current = profile
 
@@ -61,6 +64,33 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
   const projectList = profile.mods.flatMap((m) => (m.project ? [m.project] : []))
   const pending = projectList.filter((p) => versions[versionKey(p)] === undefined)
   const missingIconProjects = [...new Set(profile.mods.flatMap((mod) => (mod.project && !mod.icon ? [mod.project] : [])))]
+
+  useEffect(() => {
+    if (!moreOpen) return
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && !moreMenuRef.current?.contains(event.target)) setMoreOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [moreOpen])
+
+  async function openProfileFolder() {
+    setMoreOpen(false)
+    setFolderError(null)
+    try {
+      const result = await window.launcher.profiles.openFolder(profile.id)
+      if (!result.ok) setFolderError(result.error ?? 'Could not open the profile folder.')
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : 'Could not open the profile folder.')
+    }
+  }
 
   function chooseImage(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0]
@@ -500,18 +530,58 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 lg:w-72">
-              {[
-                { label: 'Total', value: totalCount },
-                { label: 'Enabled', value: enabledCount },
-                { label: 'Turned off', value: disabledCount }
-              ].map((stat) => (
-                <div key={stat.label} className="rounded-xl border border-line/80 bg-ink/35 px-3 py-2.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-mute">{stat.label}</p>
-                  <p className="mt-0.5 font-display text-xl font-semibold text-snow">{stat.value}</p>
-                </div>
-              ))}
+            <div className="flex items-start gap-3">
+              <div className="grid grid-cols-3 gap-2 lg:w-72">
+                {[
+                  { label: 'Total', value: totalCount },
+                  { label: 'Enabled', value: enabledCount },
+                  { label: 'Turned off', value: disabledCount }
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-xl border border-line/80 bg-ink/35 px-3 py-2.5">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-mute">{stat.label}</p>
+                    <p className="mt-0.5 font-display text-xl font-semibold text-snow">{stat.value}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="relative" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  aria-label="More profile options"
+                  aria-haspopup="menu"
+                  aria-expanded={moreOpen}
+                  title="More options"
+                  onClick={() => setMoreOpen((open) => !open)}
+                  className="grid h-10 w-10 place-items-center rounded-xl border border-line bg-ink/35 text-mute transition-colors hover:border-mute hover:text-snow"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
+                  </svg>
+                </button>
+                {moreOpen && (
+                  <div role="menu" className="absolute right-0 top-12 z-20 min-w-44 rounded-xl border border-line bg-panel p-1.5 shadow-xl">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={openProfileFolder}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-snow transition-colors hover:bg-raised"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                        <path d="M3 10h18" />
+                      </svg>
+                      Open folder
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
+            {folderError && (
+              <p role="alert" className="absolute bottom-2 right-4 z-10 max-w-sm rounded-lg border border-accent/25 bg-ink px-3 py-2 text-xs text-accent shadow-lg">
+                {folderError}
+              </p>
+            )}
           </div>
         </section>
 

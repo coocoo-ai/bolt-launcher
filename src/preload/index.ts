@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('launcher', {
   profiles: {
     get: () => ipcRenderer.invoke('profiles:get'),
     set: (profiles: unknown) => ipcRenderer.invoke('profiles:set', profiles),
+    openFolder: (profileId: string) => ipcRenderer.invoke('profiles:open-folder', profileId),
     importMrpack: (request: unknown) => ipcRenderer.invoke('profiles:import-mrpack', request),
     cancelMrpackImport: (importId: string) => ipcRenderer.invoke('profiles:cancel-mrpack-import', importId)
   },

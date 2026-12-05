@@ -229,6 +229,7 @@ declare global {
       profiles: {
         get: () => Promise<import('./data/profiles').Profile[]>
         set: (profiles: import('./data/profiles').Profile[]) => Promise<void>
+        openFolder: (profileId: string) => Promise<{ ok: boolean; error?: string }>
         importMrpack: (request: { profileId: string; importId: string }) => Promise<MrpackImportResult>
         cancelMrpackImport: (importId: string) => Promise<void>
       }
