@@ -281,7 +281,11 @@ export async function play(
     // 5. Start the game. Its output goes to a log file instead of a pipe,
     //    so the game keeps running even if the launcher closes.
     emit({ stage: 'launching', message: 'Starting Minecraft…' })
-    const syncOptions = getSettings().syncSettings
+    const savedSyncOptions = getSettings().syncSettings
+    const syncOptions = {
+      ...savedSyncOptions,
+      worlds: savedSyncOptions.worlds && req.profileId === `pvp-${req.mcVersion}`
+    }
     await prepareSyncedSettings(instance, syncOptions)
     if (req.includeBoltClientMod === true) await prepareBoltClientConfig(instance)
     const logPath = join(instance, 'bolt-launch.log')

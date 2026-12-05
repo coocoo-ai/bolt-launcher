@@ -104,7 +104,12 @@ export function SettingsPage({ settings, onChange }: Props) {
       label: 'Resource packs',
       detail: 'Pack files and active selection · shared across all versions'
     },
-    { key: 'creativeHotbars', label: 'Creative hotbars', detail: 'Saved hotbars' }
+    { key: 'creativeHotbars', label: 'Creative hotbars', detail: 'Saved hotbars' },
+    {
+      key: 'worlds',
+      label: 'World saves',
+      detail: 'Share saved worlds between Bolt Client versions on this computer'
+    }
   ] as const
 
   return (
@@ -285,7 +290,7 @@ export function SettingsPage({ settings, onChange }: Props) {
                   <h2 id="sync-settings-title" className="font-display text-2xl font-semibold">
                     Sync across profiles
                   </h2>
-                  <p className="mt-2 text-sm text-mute">Keep selected game settings in sync between profiles.</p>
+                  <p className="mt-2 text-sm text-mute">Keep selected settings in sync between profiles and share worlds between Bolt Client versions.</p>
                 </div>
                 <button
                   type="button"
@@ -305,7 +310,8 @@ export function SettingsPage({ settings, onChange }: Props) {
                         gameOptions: true,
                         multiplayerServers: true,
                         resourcePacks: true,
-                        creativeHotbars: true
+                        creativeHotbars: true,
+                        worlds: true
                       }
                     })
                   }
@@ -339,7 +345,9 @@ export function SettingsPage({ settings, onChange }: Props) {
                   Sync details &amp; backups
                 </summary>
                 <p className="px-3 pb-3 text-xs leading-relaxed text-mute">
-                  Sync is stored locally on this computer and applied when a profile launches.
+                  Sync is stored locally on this computer and applied when a profile launches or exits. World saves
+                  can change format when opened in another Minecraft version, and older versions may not be able to
+                  open a world after a newer version has updated it.
                 </p>
               </details>
             </div>

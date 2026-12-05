@@ -12,6 +12,7 @@ export interface Settings {
     multiplayerServers: boolean
     resourcePacks: boolean
     creativeHotbars: boolean
+    worlds: boolean
   }
   // Development only: launch with a made-up name instead of a Microsoft account.
   devOffline: { enabled: boolean; username: string }
@@ -26,7 +27,8 @@ export const DEFAULT_SETTINGS: Settings = {
     gameOptions: true,
     multiplayerServers: true,
     resourcePacks: true,
-    creativeHotbars: true
+    creativeHotbars: true,
+    worlds: true
   },
   devOffline: { enabled: false, username: 'BoltDev' }
 }
@@ -60,7 +62,8 @@ function sanitize(raw: any, base: Settings): Settings {
         typeof sync.multiplayerServers === 'boolean' ? sync.multiplayerServers : base.syncSettings.multiplayerServers,
       resourcePacks: typeof sync.resourcePacks === 'boolean' ? sync.resourcePacks : base.syncSettings.resourcePacks,
       creativeHotbars:
-        typeof sync.creativeHotbars === 'boolean' ? sync.creativeHotbars : base.syncSettings.creativeHotbars
+        typeof sync.creativeHotbars === 'boolean' ? sync.creativeHotbars : base.syncSettings.creativeHotbars,
+      worlds: typeof sync.worlds === 'boolean' ? sync.worlds : base.syncSettings.worlds
     },
     devOffline: {
       enabled: typeof dev.enabled === 'boolean' ? dev.enabled : base.devOffline.enabled,

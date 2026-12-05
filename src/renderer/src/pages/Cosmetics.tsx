@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
+import mechanicalWingsTexture from '../assets/mechanical_wings.png'
+
+const mechanicalWingsMeshUrl = new URL('../assets/mechanical_wings_mesh.json', import.meta.url).href
 
 interface Props {
   account: LauncherAccount | null
@@ -459,31 +462,194 @@ function PlayerPreview({
   )
 }
 
-function GubbyCube({ assetUrl }: { assetUrl: string }) {
-  const depth = 24
-  const side = 'absolute border border-[#c7e3ee] bg-[#ecf8fc]'
-  const faceStyle = {
-    backgroundImage: `url("${assetUrl}")`,
-    backgroundSize: '128px 128px',
-    backgroundPosition: '-24px 0',
-    imageRendering: 'pixelated' as const
-  }
+function GubbyCuboid({
+  assetUrl,
+  width,
+  height,
+  depth,
+  left,
+  top,
+  transform,
+  face = false
+}: {
+  assetUrl: string
+  width: number
+  height: number
+  depth: number
+  left: number
+  top: number
+  transform?: string
+  face?: boolean
+}) {
+  const side = face ? 'absolute bg-[#ecf8fc]' : 'absolute border border-[#bdd3dc] bg-[#cbdce2]'
+  const edge = depth / 2
   return (
-    <div className="relative h-9 w-9 [transform-style:preserve-3d]" aria-hidden="true">
-      <div className="absolute inset-0 border border-[#c7e3ee] bg-[#ecf8fc] shadow-[0_3px_8px_#0005]" style={{ transform: `translateZ(${depth / 2}px)`, ...faceStyle }} />
-      <div className={`${side} inset-0`} style={{ transform: `rotateY(180deg) translateZ(${depth / 2}px)` }} />
-      <div className={`${side} left-[7.5px] top-0 h-full`} style={{ width: depth, transform: 'rotateY(-90deg) translateZ(18px)' }} />
-      <div className={`${side} left-[7.5px] top-0 h-full`} style={{ width: depth, transform: 'rotateY(90deg) translateZ(18px)' }} />
-      <div className={`${side} left-0 top-[7.5px] w-full`} style={{ height: depth, transform: 'rotateX(90deg) translateZ(18px)' }} />
-      <div className={`${side} left-0 top-[7.5px] w-full`} style={{ height: depth, transform: 'rotateX(-90deg) translateZ(18px)' }} />
+    <div
+      className="absolute [transform-style:preserve-3d]"
+      style={{ width, height, left, top, transform }}
+      aria-hidden="true"
+    >
+      <div
+        className={face ? 'absolute inset-0 bg-[#ecf8fc]' : 'absolute inset-0 border border-[#c7e3ee] bg-[#ecf8fc]'}
+        style={{
+          transform: `translateZ(${edge}px)`,
+          backgroundImage: face ? `url("${assetUrl}")` : undefined,
+          backgroundSize: face ? '112px 112px' : undefined,
+          backgroundPosition: face ? '-25px -5.5px' : undefined,
+          backgroundRepeat: 'no-repeat',
+          imageRendering: 'pixelated'
+        }}
+      />
+      <div
+        className={`${side} inset-0`}
+        style={{
+          transform: `rotateY(180deg) translateZ(${edge}px)`,
+          backgroundColor: face ? '#ecf8fc' : undefined,
+          backgroundImage: face ? `url("${assetUrl}")` : undefined,
+          backgroundSize: face ? '112px 112px' : undefined,
+          backgroundPosition: face ? '-25px -5.5px' : undefined,
+          backgroundRepeat: 'no-repeat',
+          imageRendering: 'pixelated'
+        }}
+      />
+      <div
+        className={`${side} absolute top-0 h-full`}
+        style={{ width: depth, left: (width - depth) / 2, transform: `rotateY(-90deg) translateZ(${width / 2}px)` }}
+      />
+      <div
+        className={`${side} absolute top-0 h-full`}
+        style={{ width: depth, left: (width - depth) / 2, transform: `rotateY(90deg) translateZ(${width / 2}px)` }}
+      />
+      <div
+        className={`${side} absolute left-0`}
+        style={{ width, height: depth, top: (height - depth) / 2, transform: `rotateX(90deg) translateZ(${height / 2}px)` }}
+      />
+      <div
+        className={`${side} absolute left-0`}
+        style={{ width, height: depth, top: (height - depth) / 2, transform: `rotateX(-90deg) translateZ(${height / 2}px)` }}
+      />
+    </div>
+  )
+}
+
+const GUBBY_SCALE = 7
+type GubbyVec3 = [number, number, number]
+
+const GUBBY_ELEMENTS: Array<{
+  name: string
+  from: GubbyVec3
+  to: GubbyVec3
+  rotation: GubbyVec3
+  origin: GubbyVec3
+}> = [
+  { name: 'upper', from: [-1.5, 34, -1.4], to: [1.5, 37, 1.6], rotation: [180, 0, 180], origin: [0, 34, -2.4] },
+  { name: 'body', from: [-1.75, 32, -6], to: [1.75, 35, 0], rotation: [180, 0, 180], origin: [0, 32, -2.4] },
+  { name: 'right-front-leg', from: [2.54146, 32.43412, -5.16906], to: [5.04146, 33.93412, -3.66906], rotation: [180, -25, -170], origin: [0, 32, -2.4] },
+  { name: 'right-rear-leg', from: [0.56085, 33.09357, -2.17231], to: [4.56085, 34.59357, -0.67231], rotation: [-172.5, 25, -130], origin: [0, 32.6, -2.4] },
+  { name: 'left-front-leg', from: [-4.93838, 32.4949, -5.20465], to: [-2.43838, 33.9949, -3.70465], rotation: [180, 25, 170], origin: [0, 32, -2.4] },
+  { name: 'left-rear-leg', from: [-3.53976, 32.58464, -1.85972], to: [0.46024, 34.08464, -0.35972], rotation: [-172.5, -25, 130], origin: [0, 31.2, -2.4] },
+  { name: 'nose', from: [-0.7, 34.1, -6.8], to: [0.8, 35.6, -5.3], rotation: [180, 0, 180], origin: [0, 34.1, -2.4] },
+  { name: 'left-ear', from: [-1.57223, 36.98042, -0.6], to: [-0.57223, 38.98042, 0.4], rotation: [-180, 0, 162.5], origin: [0, 36.8, -2.4] },
+  { name: 'right-ear', from: [0.57223, 37.08042, -0.6], to: [1.57223, 39.08042, 0.4], rotation: [180, 0, -162.5], origin: [0, 36.9, -2.4] }
+]
+
+function GubbyModelElement({
+  assetUrl,
+  from,
+  to,
+  rotation,
+  origin
+}: {
+  assetUrl: string
+  from: GubbyVec3
+  to: GubbyVec3
+  rotation: GubbyVec3
+  origin: GubbyVec3
+}) {
+  const [ox, oy, oz] = origin
+  const [x1, y1, z1] = from
+  const [x2, y2, z2] = to
+  const [rx, ry, rz] = rotation
+  const width = (x2 - x1) * GUBBY_SCALE
+  const height = (y2 - y1) * GUBBY_SCALE
+  const depth = (z2 - z1) * GUBBY_SCALE
+  const modelRotation = `rotateZ(${-rz}deg) rotateY(${ry}deg) rotateX(${-rx}deg)`
+  return (
+    <div
+      className="absolute [transform-style:preserve-3d]"
+      style={{
+        left: 36 + ox * GUBBY_SCALE,
+        top: (39 - oy) * GUBBY_SCALE,
+        transform: `translateZ(${(oz + 3) * GUBBY_SCALE}px)`,
+        transformStyle: 'preserve-3d'
+      }}
+    >
+      <div className="absolute [transform-style:preserve-3d]" style={{ transform: modelRotation }}>
+        <GubbyCuboid
+          assetUrl={assetUrl}
+          width={width}
+          height={height}
+          depth={depth}
+          left={(x1 - ox) * GUBBY_SCALE}
+          top={(oy - y2) * GUBBY_SCALE}
+          transform={`translateZ(${(z1 - oz + (z2 - z1) / 2) * GUBBY_SCALE}px)`}
+        />
+      </div>
+    </div>
+  )
+}
+
+function GubbyFacePanel({ assetUrl }: { assetUrl: string }) {
+  const origin: GubbyVec3 = [0, 34, -2.4]
+  const rotation: GubbyVec3 = [180, 0, 180]
+  const [ox, oy, oz] = origin
+  return (
+    <div
+      className="absolute [transform-style:preserve-3d]"
+      style={{
+        left: 36 + ox * GUBBY_SCALE,
+        top: (39 - oy) * GUBBY_SCALE,
+        transform: `translateZ(${(oz + 3) * GUBBY_SCALE}px) rotateZ(180deg) rotateY(0deg) rotateX(-180deg)`,
+        transformStyle: 'preserve-3d'
+      }}
+    >
+      <GubbyCuboid
+        assetUrl={assetUrl}
+        width={1.75 * GUBBY_SCALE}
+        height={1.5 * GUBBY_SCALE}
+        depth={0.03 * GUBBY_SCALE}
+        left={-0.875 * GUBBY_SCALE}
+        top={-2.25 * GUBBY_SCALE}
+        transform={`translateZ(${(4.03 + 0.015) * GUBBY_SCALE}px)`}
+        face
+      />
+    </div>
+  )
+}
+
+function GubbyModelPreview({ assetUrl }: { assetUrl: string }) {
+  return (
+    <div
+      className="relative h-[49px] w-[72px] [transform-style:preserve-3d]"
+      style={{ transform: 'rotateY(180deg)' }}
+      aria-label="Gubby pet"
+    >
+      {GUBBY_ELEMENTS.map((element) => (
+        <GubbyModelElement key={element.name} assetUrl={assetUrl} {...element} />
+      ))}
+      <GubbyFacePanel assetUrl={assetUrl} />
     </div>
   )
 }
 
 function GubbyPetPreview({ assetUrl }: { assetUrl: string }) {
   return (
-    <div className="absolute left-1/2 top-[-48px] z-10 -translate-x-1/2 [transform-style:preserve-3d]" aria-label="Gubby pet">
-      <GubbyCube assetUrl={assetUrl} />
+    <div
+      className="absolute left-1/2 top-[-49px] z-10 [transform-style:preserve-3d]"
+      style={{ transform: 'translateX(-50%) translateZ(24px)' }}
+      aria-label="Gubby pet"
+    >
+      <GubbyModelPreview assetUrl={assetUrl} />
     </div>
   )
 }
@@ -492,49 +658,85 @@ function GubbyCardArtwork({ assetUrl }: { assetUrl: string }) {
   return (
     <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink [perspective:500px]">
       <div className="[transform:rotateY(-20deg)_rotateX(-8deg)] [transform-style:preserve-3d]">
-        <GubbyCube assetUrl={assetUrl} />
+        <GubbyModelPreview assetUrl={assetUrl} />
       </div>
     </div>
   )
 }
 
 function MechanicalWings() {
-  const depth = 8
-  const plateClass = 'absolute [transform-style:preserve-3d]'
-  const frontClass = 'absolute inset-0 border border-[#9a6b2d] bg-[#252529] shadow-[inset_0_0_0_2px_#42311c,inset_0_3px_0_#57401f]'
-  const sideClass = 'absolute border border-[#765323] bg-[#49351d]'
+  const canvasRef = useRef<HTMLCanvasElement>(null)
 
-  function plate(width: number, height: number, left: number, top: number) {
-    return (
-      <div className={plateClass} style={{ width, height, left, top }} aria-hidden="true">
-        <div className={frontClass} style={{ transform: `translateZ(${depth / 2}px)` }}>
-          <span className="absolute left-1/2 top-1 h-1 w-1 -translate-x-1/2 bg-[#d0a04a]" />
-          <span className="absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 bg-[#d0a04a]" />
-        </div>
-        <div className={frontClass} style={{ transform: `rotateY(180deg) translateZ(${depth / 2}px)` }} />
-        <div className={`${sideClass} top-0 h-full`} style={{ width: depth, left: (width - depth) / 2, transform: `rotateY(-90deg) translateZ(${width / 2}px)` }} />
-        <div className={`${sideClass} top-0 h-full`} style={{ width: depth, left: (width - depth) / 2, transform: `rotateY(90deg) translateZ(${width / 2}px)` }} />
-        <div className={`${sideClass} left-0 w-full`} style={{ height: depth, top: (height - depth) / 2, transform: `rotateX(90deg) translateZ(${height / 2}px)` }} />
-        <div className={`${sideClass} left-0 w-full`} style={{ height: depth, top: (height - depth) / 2, transform: `rotateX(-90deg) translateZ(${height / 2}px)` }} />
-      </div>
-    )
-  }
+  useEffect(() => {
+    let active = true
+    const image = new Image()
+    image.src = mechanicalWingsTexture
+
+    Promise.all([
+      fetch(mechanicalWingsMeshUrl).then((response) => {
+        if (!response.ok) throw new Error('Could not load the mechanical wings model.')
+        return response.json() as Promise<number[][]>
+      }),
+      image.decode()
+    ]).then(([triangles]) => {
+      if (!active || !canvasRef.current) return
+      const canvas = canvasRef.current
+      const context = canvas.getContext('2d')
+      if (!context) return
+      canvas.width = 280
+      canvas.height = 224
+      context.clearRect(0, 0, canvas.width, canvas.height)
+
+      const depthSorted = [...triangles].sort((first, second) => {
+        const firstDepth = (first[2] + first[7] + first[12]) / 3
+        const secondDepth = (second[2] + second[7] + second[12]) / 3
+        return secondDepth - firstDepth
+      })
+
+      for (const triangle of depthSorted) {
+        const points = [0, 5, 10].map((offset) => ({
+          x: 140 + triangle[offset] * SKIN_SCALE,
+          y: (32 - triangle[offset + 1]) * SKIN_SCALE,
+          u: triangle[offset + 3],
+          v: triangle[offset + 4]
+        }))
+        const [first, second, third] = points
+        if (!first || !second || !third) continue
+        const determinant = (first.u - third.u) * (second.v - third.v)
+          - (second.u - third.u) * (first.v - third.v)
+        if (Math.abs(determinant) < 0.0001) continue
+
+        const a = ((first.x - third.x) * (second.v - third.v) - (second.x - third.x) * (first.v - third.v)) / determinant
+        const c = ((first.u - third.u) * (second.x - third.x) - (second.u - third.u) * (first.x - third.x)) / determinant
+        const e = first.x - a * first.u - c * first.v
+        const b = ((first.y - third.y) * (second.v - third.v) - (second.y - third.y) * (first.v - third.v)) / determinant
+        const d = ((first.u - third.u) * (second.y - third.y) - (second.u - third.u) * (first.y - third.y)) / determinant
+        const f = first.y - b * first.u - d * first.v
+
+        context.save()
+        context.setTransform(a, b, c, d, e, f)
+        context.beginPath()
+        context.moveTo(first.u, first.v)
+        context.lineTo(second.u, second.v)
+        context.lineTo(third.u, third.v)
+        context.closePath()
+        context.clip()
+        context.drawImage(image, 0, 0)
+        context.restore()
+      }
+    }).catch((error: unknown) => {
+      console.error('Could not render the mechanical wings preview.', error)
+    })
+
+    return () => { active = false }
+  }, [])
 
   return (
-    <div className="absolute left-1/2 top-[88px] z-0 h-0 w-0 -translate-x-1/2 [transform-style:preserve-3d]" aria-hidden="true">
-      <div className="absolute left-[20px] top-0 h-[52px] w-0 [transform-style:preserve-3d]" style={{ transform: 'translateZ(-20px) rotate(14deg)' }}>
-        <div className="absolute left-0 top-[-10px] h-[21px] w-[10px] border border-[#9a6b2d] bg-[#49351d]" />
-        {plate(17, 38, 12, -8)}
-        {plate(17, 38, 30, -2)}
-        {plate(22, 35, 48, 4)}
-      </div>
-      <div className="absolute right-[20px] top-0 h-[52px] w-0 [transform-style:preserve-3d]" style={{ transform: 'translateZ(-20px) rotate(-14deg)' }}>
-        <div className="absolute right-0 top-[-10px] h-[21px] w-[10px] border border-[#9a6b2d] bg-[#49351d]" />
-        {plate(17, 38, -29, -8)}
-        {plate(17, 38, -47, -2)}
-        {plate(22, 35, -70, 4)}
-      </div>
-    </div>
+    <canvas
+      ref={canvasRef}
+      className="absolute left-[-84px] top-0 z-0 h-[224px] w-[280px] [transform:translateZ(-20px)]"
+      aria-hidden="true"
+    />
   )
 }
 
@@ -1197,7 +1399,6 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
   const selectedOutfit = outfits.find((outfit) => outfit.id === selectedOutfitId)
   const equippedCosmetics = cosmetics.filter((cosmetic) => cosmetic.equipped)
   const equippedCount = equippedCosmetics.length + (equippedMinecraftCape ? 1 : 0)
-  const hasEquippedCape = equippedCosmetics.some((cosmetic) => cosmetic.slot === 'cape') || !!equippedMinecraftCape
   const previewSkin = activeTab === 'skins' ? selectedSkin : undefined
   const previewOutfitSkin =
     activeTab === 'outfits' && selectedOutfit
@@ -1223,13 +1424,6 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
     activeTab === 'outfits' && selectedOutfit
       ? [previewOutfitCape, previewOutfitWings].filter((cosmetic): cosmetic is OwnedCosmetic => !!cosmetic)
       : [...equippedCosmetics, ...(minecraftPreviewCape ? [minecraftPreviewCape] : [])]
-  const hasPreviewCape = activeTab === 'outfits' ? !!previewOutfitCape : hasEquippedCape
-  const hasPreviewWings = activeTab === 'outfits'
-    ? !!previewOutfitWings
-    : equippedCosmetics.some((cosmetic) => cosmetic.slot === 'wings')
-  const previewPet = equippedCosmetics.find((cosmetic) => cosmetic.slot === 'pet')
-  const hasPreviewPet = !!previewPet
-
   async function toggleCosmetic(cosmetic: CapeDisplayEntry) {
     if (mutationId || !account) return
     setMutationId(cosmetic.id)
@@ -2002,11 +2196,6 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-brass/60">Preview</p>
             <h2 className="mt-1 font-display text-base font-semibold">Your player</h2>
           </div>
-          {(hasPreviewCape || hasPreviewWings || hasPreviewPet) && (
-            <span className="rounded-full border border-brass/20 bg-brass/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-brass">
-              {[hasPreviewCape && 'Cape', hasPreviewWings && 'Wings', hasPreviewPet && 'Gubby'].filter(Boolean).join(' + ')} on
-            </span>
-          )}
         </div>
         {account ? (
           <>

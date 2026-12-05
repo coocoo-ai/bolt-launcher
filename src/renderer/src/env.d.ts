@@ -37,6 +37,7 @@ declare global {
       multiplayerServers: boolean
       resourcePacks: boolean
       creativeHotbars: boolean
+      worlds: boolean
     }
     devOffline: { enabled: boolean; username: string }
   }

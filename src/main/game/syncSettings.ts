@@ -100,6 +100,42 @@ async function syncRegularFile(target: string, shared: string, save: boolean): P
   }
 }
 
+async function copyMissingDirectoryEntries(source: string, destination: string): Promise<void> {
+  let entries
+  try {
+    entries = await readdir(source, { withFileTypes: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+
+  await mkdir(destination, { recursive: true })
+  for (const entry of entries) {
+    const sourcePath = join(source, entry.name)
+    const destinationPath = join(destination, entry.name)
+    if (await exists(destinationPath)) continue
+    if (entry.isDirectory()) {
+      await copyDirectoryContents(sourcePath, destinationPath)
+    } else if (entry.isFile()) {
+      await copyIfExists(sourcePath, destinationPath)
+    }
+  }
+}
+
+async function prepareSyncedWorlds(instance: string): Promise<void> {
+  const localSaves = join(instance, 'saves')
+  const sharedSaves = join(syncRoot(), 'bolt-client-worlds')
+
+  // Import worlds that existed only in this profile before syncing was enabled.
+  // If a world name already exists in the shared folder, the shared copy wins.
+  await copyMissingDirectoryEntries(localSaves, sharedSaves)
+  await copyDirectoryContents(sharedSaves, localSaves)
+}
+
+async function saveSyncedWorlds(instance: string): Promise<void> {
+  await copyDirectoryContents(join(instance, 'saves'), join(syncRoot(), 'bolt-client-worlds'))
+}
+
 export async function prepareSyncedSettings(instance: string, options: SyncOptions): Promise<void> {
   const shared = syncRoot()
   const targetOptions = join(instance, 'options.txt')
@@ -139,6 +175,7 @@ export async function prepareSyncedSettings(instance: string, options: SyncOptio
   if (options.creativeHotbars) {
     await syncRegularFile(join(instance, 'hotbar.nbt'), join(shared, 'hotbar.nbt'), false)
   }
+  if (options.worlds) await prepareSyncedWorlds(instance)
 }
 
 export async function saveSyncedSettings(instance: string, options: SyncOptions): Promise<void> {
@@ -175,6 +212,7 @@ export async function saveSyncedSettings(instance: string, options: SyncOptions)
   if (options.creativeHotbars) {
     await syncRegularFile(join(instance, 'hotbar.nbt'), join(shared, 'hotbar.nbt'), true)
   }
+  if (options.worlds) await saveSyncedWorlds(instance)
 }
 
 export async function prepareBoltClientConfig(instance: string): Promise<void> {
