@@ -24,6 +24,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Create published release
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -ne "v$version") { throw "Release tag $tag does not match package version $version." }
+          gh release create $tag --verify-tag --title "Bolt Launcher $version" --generate-notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build and publish installer
         run: npm run package:win -- --publish always
         env:

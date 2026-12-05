@@ -70,7 +70,8 @@
     "publish": {
       "provider": "github",
       "owner": "coocoo-ai",
-      "repo": "bolt-launcher"
+      "repo": "bolt-launcher",
+      "releaseType": "release"
     }
   },
   "allowScripts": {
