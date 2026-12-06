@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import mechanicalWingsTexture from '../assets/mechanical_wings.png'
 import parrotPetTexture from '../assets/parrot-pet.png'
+import parrotPetModelData from '../assets/parrot-pet-model.json'
 import starCapeTexture from '../assets/star-cape.png'
 
 const mechanicalWingsMeshUrl = new URL('../assets/mechanical_wings_mesh.json', import.meta.url).href
@@ -661,37 +662,126 @@ function GubbyPetPreview({ assetUrl }: { assetUrl: string }) {
   )
 }
 
-function ParrotSprite({ scale = 4 }: { scale?: number }) {
-  const sprite = (x: number, y: number, width: number, height: number, left: number, top: number) => ({
-    width: width * scale,
-    height: height * scale,
-    left: left * scale,
-    top: top * scale,
-    backgroundPosition: `${-x * scale}px ${-y * scale}px`,
-    backgroundSize: `${64 * scale}px ${64 * scale}px`
-  })
-  const piece = (key: string, x: number, y: number, w: number, h: number, left: number, top: number) => (
-    <div
-      key={key}
-      className="absolute bg-no-repeat"
-      style={{ ...sprite(x, y, w, h, left, top), backgroundImage: `url("${parrotPetTexture}")`, imageRendering: 'pixelated' }}
-    />
-  )
+type ParrotVec3 = [number, number, number]
+type ParrotFaceName = 'north' | 'south' | 'east' | 'west' | 'up' | 'down'
+type ParrotFaceUvs = Partial<Record<ParrotFaceName, [number, number, number, number]>>
+type ParrotModelPart = {
+  name: string
+  from: ParrotVec3
+  to: ParrotVec3
+  origin: ParrotVec3
+  rotation: ParrotVec3
+  faces: ParrotFaceUvs
+}
+
+const parrotPetParts = (parrotPetModelData as unknown as { parts: ParrotModelPart[] }).parts
+const PARROT_FACE_TRANSFORMS: Record<ParrotFaceName, string> = {
+  north: 'rotateY(180deg) translateZ(var(--parrot-half-depth))',
+  south: 'translateZ(var(--parrot-half-depth))',
+  east: 'rotateY(90deg) translateZ(var(--parrot-half-width))',
+  west: 'rotateY(-90deg) translateZ(var(--parrot-half-width))',
+  up: 'rotateX(90deg) translateZ(var(--parrot-half-height))',
+  down: 'rotateX(-90deg) translateZ(var(--parrot-half-height))'
+}
+
+function ParrotModelCube({ part, scale }: { part: ParrotModelPart; scale: number }) {
+  const [x1, y1, z1] = part.from
+  const [x2, y2, z2] = part.to
+  const [ox, oy, oz] = part.origin
+  const [rx, ry, rz] = part.rotation
+  const width = Math.max(0.03, x2 - x1) * scale
+  const height = (y2 - y1) * scale
+  const depth = Math.max(0.03, z2 - z1) * scale
+  const faces: Array<{ name: ParrotFaceName; width: number; height: number; left: number; top: number }> = [
+    { name: 'north', width, height, left: 0, top: 0 },
+    { name: 'south', width, height, left: 0, top: 0 },
+    { name: 'east', width: depth, height, left: (width - depth) / 2, top: 0 },
+    { name: 'west', width: depth, height, left: (width - depth) / 2, top: 0 },
+    { name: 'up', width, height: depth, left: 0, top: (height - depth) / 2 },
+    { name: 'down', width, height: depth, left: 0, top: (height - depth) / 2 }
+  ]
+  const modelRotation = `rotateZ(${-rz}deg) rotateY(${ry}deg) rotateX(${-rx}deg)`
+
   return (
     <div
-      className="relative [image-rendering:pixelated]"
-      style={{ width: 8 * scale, height: 16 * scale }}
-      role="img"
-      aria-label="Parrot pet"
+      className="absolute [transform-style:preserve-3d]"
+      style={{
+        left: 6 * scale + ox * scale,
+        top: (46 - oy) * scale,
+        transform: `translateZ(${oz * scale}px)`,
+        transformStyle: 'preserve-3d'
+      }}
+      aria-hidden="true"
     >
-      {piece('tail', 46, 4, 6, 8, 1, 9)}
-      {piece('body', 10, 22, 6, 12, 1, 5)}
-      {piece('left-wing', 46, 24, 2, 10, 0, 5)}
-      {piece('right-wing', 46, 24, 2, 10, 6, 5)}
-      {piece('head', 8, 8, 4, 6, 2, 1)}
-      {piece('crown', 28, 8, 4, 2, 2, 0)}
-      {piece('beak', 24, 16, 2, 4, 3, 3)}
-      {piece('crest', 44, 36, 1, 8, 4, -1)}
+      <div className="absolute [transform-style:preserve-3d]" style={{ transform: modelRotation }}>
+        <div
+          className="absolute [transform-style:preserve-3d]"
+          style={{
+            left: (x1 - ox) * scale,
+            top: (oy - y2) * scale,
+            width,
+            height,
+            transform: `translateZ(${((z1 + z2) / 2 - oz) * scale}px)`,
+            '--parrot-half-width': `${width / 2}px`,
+            '--parrot-half-height': `${height / 2}px`,
+            '--parrot-half-depth': `${depth / 2}px`
+          } as CSSProperties}
+        >
+          {faces.map((face) => {
+            const uv = part.faces[face.name]
+            if (!uv) return null
+            const [u1, v1, u2, v2] = uv
+            const uvWidth = Math.abs(u2 - u1)
+            const uvHeight = Math.abs(v2 - v1)
+            if (!uvWidth || !uvHeight) return null
+            const scaleX = face.width / uvWidth
+            const scaleY = face.height / uvHeight
+            return (
+              <div
+                key={face.name}
+                className="absolute overflow-hidden bg-no-repeat"
+                style={{
+                  width: face.width,
+                  height: face.height,
+                  left: face.left,
+                  top: face.top,
+                  transform: PARROT_FACE_TRANSFORMS[face.name],
+                  backfaceVisibility: 'hidden'
+                }}
+              >
+                <div
+                  className="absolute inset-0 bg-no-repeat"
+                  style={{
+                    backgroundImage: `url("${parrotPetTexture}")`,
+                    backgroundPosition: `${-Math.min(u1, u2) * scaleX}px ${-Math.min(v1, v2) * scaleY}px`,
+                    backgroundSize: `${64 * scaleX}px ${64 * scaleY}px`,
+                    imageRendering: 'pixelated',
+                    transform: `${u2 < u1 ? 'scaleX(-1)' : ''} ${v2 < v1 ? 'scaleY(-1)' : ''}`.trim() || undefined
+                  }}
+                />
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ParrotModelPreview({ scale = 8 }: { scale?: number }) {
+  return (
+    <div
+      className="relative [transform-style:preserve-3d]"
+      style={{ width: 12 * scale, height: 18 * scale }}
+      role="img"
+      aria-label="3D parrot pet"
+    >
+      <div
+        className="absolute inset-0 [transform-style:preserve-3d]"
+        style={{ transform: 'rotateY(145deg) rotateX(-5deg)' }}
+      >
+        {parrotPetParts.map((part) => <ParrotModelCube key={part.name} part={part} scale={scale} />)}
+      </div>
     </div>
   )
 }
@@ -699,10 +789,10 @@ function ParrotSprite({ scale = 4 }: { scale?: number }) {
 function ParrotPetPreview() {
   return (
     <div
-      className="absolute left-1/2 top-[-59px] z-10"
-      style={{ transform: 'translateX(-50%)', filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.5))' }}
+      className="absolute left-1/2 top-[-53px] z-10 [transform-style:preserve-3d]"
+      style={{ transform: 'translateX(-50%) translateZ(24px)', filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.5))' }}
     >
-      <ParrotSprite scale={3} />
+      <ParrotModelPreview scale={3} />
     </div>
   )
 }
@@ -726,10 +816,10 @@ function GubbyCardArtwork({ assetUrl }: { assetUrl: string }) {
 function PetCardArtwork({ assetUrl }: { assetUrl: string }) {
   if (assetUrl.toLowerCase().includes('parrot-pet.png')) {
     return (
-      <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink">
+      <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink [perspective:500px]">
         <div className="absolute h-28 w-28 rounded-full bg-cyan-300/10 blur-2xl" />
         <div className="relative [transform:rotateY(-15deg)_rotateX(-5deg)] drop-shadow-[0_8px_8px_rgba(0,0,0,0.45)]">
-          <ParrotSprite scale={5} />
+          <ParrotModelPreview scale={7} />
         </div>
       </div>
     )
