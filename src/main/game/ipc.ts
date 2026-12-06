@@ -246,16 +246,23 @@ export function registerGameIpc(): void {
       if (!event.sender.isDestroyed()) event.sender.send(channel, payload)
     }
     try {
+      const closeOnLaunch = getSettings().closeOnLaunch
       await play(
         req,
         (progress) => send('game:progress', progress),
-        (code, error) => send('game:exited', { code, error })
+        (code, error) => {
+          send('game:exited', { code, error })
+          if (closeOnLaunch || BrowserWindow.getAllWindows().length === 0) app.quit()
+        }
       )
-      // The game is up and detached, so the launcher can get out of the way.
-      if (getSettings().closeOnLaunch) setTimeout(() => app.quit(), 500)
+      // Keep the main process alive until Minecraft exits so synced settings can be saved.
+      if (closeOnLaunch) {
+        for (const window of BrowserWindow.getAllWindows()) window.hide()
+      }
       return { ok: true }
     } catch (e) {
       const error = e instanceof Error ? e : new Error(String(e))
+      if (BrowserWindow.getAllWindows().length === 0) app.quit()
       return {
         ok: false,
         error: error.message,

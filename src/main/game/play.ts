@@ -62,6 +62,10 @@ const HASH_VALIDATION_CONCURRENCY = 8
 // True from the moment Play is pressed until the game has closed.
 let busy = false
 
+export function hasActiveGame(): boolean {
+  return busy
+}
+
 function createLimitedChecksumValidator() {
   let active = 0
   const waiting: Array<() => void> = []

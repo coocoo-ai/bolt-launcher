@@ -5,6 +5,7 @@ import { registerAuthIpc } from './auth/ipc'
 import { registerCosmeticsIpc } from './cosmetics/ipc'
 import { registerGameIpc } from './game/ipc'
 import { registerNewsIpc } from './news/ipc'
+import { hasActiveGame } from './game/play'
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -53,5 +54,5 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  if (process.platform !== 'darwin' && !hasActiveGame()) app.quit()
 })
