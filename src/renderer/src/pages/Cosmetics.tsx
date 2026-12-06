@@ -260,6 +260,23 @@ function CapeCube({ assetUrl }: { assetUrl: string }) {
   const width = 10 * SKIN_SCALE
   const height = 16 * SKIN_SCALE
   const depth = SKIN_SCALE
+  const [uvScale, setUvScale] = useState(1)
+
+  useEffect(() => {
+    let active = true
+    const image = new Image()
+    image.onload = () => {
+      if (active) setUvScale(image.naturalWidth === 128 && image.naturalHeight === 64 ? 2 : 1)
+    }
+    image.onerror = () => {
+      if (active) setUvScale(1)
+    }
+    image.src = assetUrl
+    return () => {
+      active = false
+    }
+  }, [assetUrl])
+
   const faces = [
     { name: 'front', width, height, left: 0, top: 0, x: 12, transform: `translateZ(${depth / 2}px)` },
     {
@@ -333,8 +350,8 @@ function CapeCube({ assetUrl }: { assetUrl: string }) {
             backfaceVisibility: 'hidden',
             backgroundColor: '#292521',
             backgroundImage: `url("${assetUrl}")`,
-            backgroundPosition: `${-face.x * SKIN_SCALE}px ${-SKIN_SCALE}px`,
-            backgroundSize: `${64 * SKIN_SCALE}px ${32 * SKIN_SCALE}px`,
+            backgroundPosition: `${-face.x * SKIN_SCALE * uvScale}px ${-SKIN_SCALE * uvScale}px`,
+            backgroundSize: `${64 * SKIN_SCALE * uvScale}px ${32 * SKIN_SCALE * uvScale}px`,
             imageRendering: 'pixelated'
           }}
         />
@@ -367,7 +384,7 @@ function PlayerModel({
       {modelParts.map((part) => (
         <SkinCube key={`${part.name}-outer`} skinUrl={skinUrl} part={part} outer />
       ))}
-      {petUrl && <GubbyPetPreview assetUrl={petUrl} />}
+      {petUrl && <PetPreview assetUrl={petUrl} />}
     </>
   )
 }
@@ -654,6 +671,58 @@ function GubbyPetPreview({ assetUrl }: { assetUrl: string }) {
   )
 }
 
+function ParrotSprite({ assetUrl, scale = 4 }: { assetUrl: string; scale?: number }) {
+  const sprite = (x: number, y: number, width: number, height: number, left: number, top: number) => ({
+    width: width * scale,
+    height: height * scale,
+    left: left * scale,
+    top: top * scale,
+    backgroundPosition: `${-x * scale}px ${-y * scale}px`,
+    backgroundSize: `${64 * scale}px ${64 * scale}px`
+  })
+  const piece = (key: string, x: number, y: number, w: number, h: number, left: number, top: number) => (
+    <div
+      key={key}
+      className="absolute bg-no-repeat"
+      style={{ ...sprite(x, y, w, h, left, top), backgroundImage: `url("${assetUrl}")`, imageRendering: 'pixelated' }}
+    />
+  )
+  return (
+    <div
+      className="relative [image-rendering:pixelated]"
+      style={{ width: 8 * scale, height: 16 * scale }}
+      role="img"
+      aria-label="Parrot pet"
+    >
+      {piece('tail', 46, 4, 6, 8, 1, 9)}
+      {piece('body', 10, 22, 6, 12, 1, 5)}
+      {piece('left-wing', 46, 24, 2, 10, 0, 5)}
+      {piece('right-wing', 46, 24, 2, 10, 6, 5)}
+      {piece('head', 8, 8, 4, 6, 2, 1)}
+      {piece('crown', 28, 8, 4, 2, 2, 0)}
+      {piece('beak', 24, 16, 2, 4, 3, 3)}
+      {piece('crest', 44, 36, 1, 8, 4, -1)}
+    </div>
+  )
+}
+
+function ParrotPetPreview({ assetUrl }: { assetUrl: string }) {
+  return (
+    <div
+      className="absolute left-1/2 top-[-59px] z-10"
+      style={{ transform: 'translateX(-50%)', filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.5))' }}
+    >
+      <ParrotSprite assetUrl={assetUrl} scale={3} />
+    </div>
+  )
+}
+
+function PetPreview({ assetUrl }: { assetUrl: string }) {
+  return assetUrl.toLowerCase().includes('parrot-pet.png')
+    ? <ParrotPetPreview assetUrl={assetUrl} />
+    : <GubbyPetPreview assetUrl={assetUrl} />
+}
+
 function GubbyCardArtwork({ assetUrl }: { assetUrl: string }) {
   return (
     <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink [perspective:500px]">
@@ -662,6 +731,20 @@ function GubbyCardArtwork({ assetUrl }: { assetUrl: string }) {
       </div>
     </div>
   )
+}
+
+function PetCardArtwork({ assetUrl }: { assetUrl: string }) {
+  if (assetUrl.toLowerCase().includes('parrot-pet.png')) {
+    return (
+      <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink">
+        <div className="absolute h-28 w-28 rounded-full bg-cyan-300/10 blur-2xl" />
+        <div className="relative [transform:rotateY(-15deg)_rotateX(-5deg)] drop-shadow-[0_8px_8px_rgba(0,0,0,0.45)]">
+          <ParrotSprite assetUrl={assetUrl} scale={5} />
+        </div>
+      </div>
+    )
+  }
+  return <GubbyCardArtwork assetUrl={assetUrl} />
 }
 
 function MechanicalWings() {
@@ -754,7 +837,7 @@ function CapeArtwork({
   const [snapshot, setSnapshot] = useState<{ key: string; dataUrl: string } | null>(null)
   const [cacheLookupKey, setCacheLookupKey] = useState<string | null>(null)
   const previewRef = useRef<HTMLDivElement>(null)
-  const snapshotKey = `${skinModel ?? 'classic'}:${assetUrl}:frame-v5`
+  const snapshotKey = `${skinModel ?? 'classic'}:${assetUrl}:frame-v6`
   const snapshotUrl = snapshot?.key === snapshotKey ? snapshot.dataUrl : null
   const cacheReady = cacheLookupKey === snapshotKey
 
@@ -941,7 +1024,7 @@ function AvatarArtwork({
   const [capeLoaded, setCapeLoaded] = useState(!capeUrl)
   const [captureError, setCaptureError] = useState(false)
   const previewRef = useRef<HTMLDivElement>(null)
-  const snapshotKey = `${cacheKey}:geometry-v8:wings-${wings ? '1' : '0'}`
+  const snapshotKey = `${cacheKey}:geometry-v9:wings-${wings ? '1' : '0'}`
 
   useEffect(() => {
     let active = true
@@ -2065,7 +2148,7 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
             )}
             {activeTab === 'pets' && (
               <p className="mb-3 text-xs text-mute">
-                Pets appear beside the heads of Bolt Client players who have them equipped.
+                Pets perch on the heads of Bolt Client players who have them equipped.
               </p>
             )}
             {activeTab === 'capes' && minecraftCapeError && (
@@ -2096,7 +2179,7 @@ export function CosmeticsPage({ account, onAccountUpdate, onSignIn }: Props) {
                         </div>
                       </div>
                     ) : cosmetic.slot === 'pet' ? (
-                      <GubbyCardArtwork assetUrl={cosmetic.assetUrl} />
+                      <PetCardArtwork assetUrl={cosmetic.assetUrl} />
                     ) : (
                       <div className="grid aspect-[1.65] place-items-center bg-gradient-to-br from-raised via-panel to-ink">
                         <img src={cosmetic.assetUrl} alt="" className="max-h-32 max-w-full object-contain" />
