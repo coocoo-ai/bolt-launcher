@@ -790,7 +790,7 @@ function ParrotPetPreview() {
   return (
     <div
       className="absolute left-1/2 top-[-53px] z-10 [transform-style:preserve-3d]"
-      style={{ transform: 'translateX(-50%) translateZ(24px)', filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.5))' }}
+      style={{ transform: 'translateX(-50%) translateZ(88px)' }}
     >
       <ParrotModelPreview scale={3} />
     </div>
