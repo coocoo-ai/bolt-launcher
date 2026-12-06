@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import mechanicalWingsTexture from '../assets/mechanical_wings.png'
+import parrotPetTexture from '../assets/parrot-pet.png'
+import starCapeTexture from '../assets/star-cape.png'
 
 const mechanicalWingsMeshUrl = new URL('../assets/mechanical_wings_mesh.json', import.meta.url).href
 
@@ -257,25 +259,10 @@ function SkinCube({
 }
 
 function CapeCube({ assetUrl }: { assetUrl: string }) {
+  const textureUrl = assetUrl.toLowerCase().includes('star-cape.png') ? starCapeTexture : assetUrl
   const width = 10 * SKIN_SCALE
   const height = 16 * SKIN_SCALE
   const depth = SKIN_SCALE
-  const [uvScale, setUvScale] = useState(1)
-
-  useEffect(() => {
-    let active = true
-    const image = new Image()
-    image.onload = () => {
-      if (active) setUvScale(image.naturalWidth === 128 && image.naturalHeight === 64 ? 2 : 1)
-    }
-    image.onerror = () => {
-      if (active) setUvScale(1)
-    }
-    image.src = assetUrl
-    return () => {
-      active = false
-    }
-  }, [assetUrl])
 
   const faces = [
     { name: 'front', width, height, left: 0, top: 0, x: 12, transform: `translateZ(${depth / 2}px)` },
@@ -349,9 +336,12 @@ function CapeCube({ assetUrl }: { assetUrl: string }) {
             transform: face.transform,
             backfaceVisibility: 'hidden',
             backgroundColor: '#292521',
-            backgroundImage: `url("${assetUrl}")`,
-            backgroundPosition: `${-face.x * SKIN_SCALE * uvScale}px ${-SKIN_SCALE * uvScale}px`,
-            backgroundSize: `${64 * SKIN_SCALE * uvScale}px ${32 * SKIN_SCALE * uvScale}px`,
+            backgroundImage: `url("${textureUrl}")`,
+            // UV coordinates are expressed in the 64x32 cape layout. Keeping
+            // this CSS size fixed scales each texel down for 128x64 capes,
+            // while the UV rectangle itself doubles to the same rendered size.
+            backgroundPosition: `${-face.x * SKIN_SCALE}px ${-SKIN_SCALE}px`,
+            backgroundSize: `${64 * SKIN_SCALE}px ${32 * SKIN_SCALE}px`,
             imageRendering: 'pixelated'
           }}
         />
@@ -671,7 +661,7 @@ function GubbyPetPreview({ assetUrl }: { assetUrl: string }) {
   )
 }
 
-function ParrotSprite({ assetUrl, scale = 4 }: { assetUrl: string; scale?: number }) {
+function ParrotSprite({ scale = 4 }: { scale?: number }) {
   const sprite = (x: number, y: number, width: number, height: number, left: number, top: number) => ({
     width: width * scale,
     height: height * scale,
@@ -684,7 +674,7 @@ function ParrotSprite({ assetUrl, scale = 4 }: { assetUrl: string; scale?: numbe
     <div
       key={key}
       className="absolute bg-no-repeat"
-      style={{ ...sprite(x, y, w, h, left, top), backgroundImage: `url("${assetUrl}")`, imageRendering: 'pixelated' }}
+      style={{ ...sprite(x, y, w, h, left, top), backgroundImage: `url("${parrotPetTexture}")`, imageRendering: 'pixelated' }}
     />
   )
   return (
@@ -706,20 +696,20 @@ function ParrotSprite({ assetUrl, scale = 4 }: { assetUrl: string; scale?: numbe
   )
 }
 
-function ParrotPetPreview({ assetUrl }: { assetUrl: string }) {
+function ParrotPetPreview() {
   return (
     <div
       className="absolute left-1/2 top-[-59px] z-10"
       style={{ transform: 'translateX(-50%)', filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.5))' }}
     >
-      <ParrotSprite assetUrl={assetUrl} scale={3} />
+      <ParrotSprite scale={3} />
     </div>
   )
 }
 
 function PetPreview({ assetUrl }: { assetUrl: string }) {
   return assetUrl.toLowerCase().includes('parrot-pet.png')
-    ? <ParrotPetPreview assetUrl={assetUrl} />
+    ? <ParrotPetPreview />
     : <GubbyPetPreview assetUrl={assetUrl} />
 }
 
@@ -739,7 +729,7 @@ function PetCardArtwork({ assetUrl }: { assetUrl: string }) {
       <div className="relative grid aspect-[1.65] place-items-center overflow-hidden bg-gradient-to-br from-raised via-panel to-ink">
         <div className="absolute h-28 w-28 rounded-full bg-cyan-300/10 blur-2xl" />
         <div className="relative [transform:rotateY(-15deg)_rotateX(-5deg)] drop-shadow-[0_8px_8px_rgba(0,0,0,0.45)]">
-          <ParrotSprite assetUrl={assetUrl} scale={5} />
+          <ParrotSprite scale={5} />
         </div>
       </div>
     )
@@ -830,6 +820,7 @@ function CapeArtwork({
   assetUrl: string
   skinModel?: LauncherAccount['skinModel']
 }) {
+  const previewAssetUrl = assetUrl.toLowerCase().includes('star-cape.png') ? starCapeTexture : assetUrl
   const [failed, setFailed] = useState(false)
   const [assetLoaded, setAssetLoaded] = useState(false)
   const [visible, setVisible] = useState(false)
@@ -837,7 +828,7 @@ function CapeArtwork({
   const [snapshot, setSnapshot] = useState<{ key: string; dataUrl: string } | null>(null)
   const [cacheLookupKey, setCacheLookupKey] = useState<string | null>(null)
   const previewRef = useRef<HTMLDivElement>(null)
-  const snapshotKey = `${skinModel ?? 'classic'}:${assetUrl}:frame-v6`
+  const snapshotKey = `${skinModel ?? 'classic'}:${previewAssetUrl}:frame-v9`
   const snapshotUrl = snapshot?.key === snapshotKey ? snapshot.dataUrl : null
   const cacheReady = cacheLookupKey === snapshotKey
 
@@ -954,7 +945,7 @@ function CapeArtwork({
           {visible && cacheReady && (
             <>
               <img
-                src={assetUrl}
+                src={previewAssetUrl}
                 alt=""
                 aria-hidden
                 draggable={false}
@@ -978,7 +969,7 @@ function CapeArtwork({
                   className="absolute inset-0 [transform-style:preserve-3d]"
                   style={{ transform: 'rotateX(-3deg) rotateY(145deg)' }}
                 >
-                  <PlayerModel skinModel={skinModel} capeUrl={failed ? undefined : assetUrl} />
+                  <PlayerModel skinModel={skinModel} capeUrl={failed ? undefined : previewAssetUrl} />
                 </div>
               </div>
             </>
