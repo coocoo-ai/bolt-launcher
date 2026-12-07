@@ -32,7 +32,7 @@ function newProfileId(): string {
 }
 
 export function ProfileCreationDialog({ profiles, onCancel, onCreate }: Props) {
-  const [step, setStep] = useState<'options' | 'details'>('options')
+  const [step, setStep] = useState<'options' | 'details' | 'mrpack'>('options')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
@@ -117,14 +117,18 @@ export function ProfileCreationDialog({ profiles, onCancel, onCreate }: Props) {
     })
   }
 
-  async function importMrpack() {
+  async function importMrpack(includeBoltClientMod: boolean) {
     const profileId = newProfileId()
     const currentImport = newProfileId()
     importId.current = currentImport
     setImporting(true)
     setError(null)
     try {
-      const result = await window.launcher.profiles.importMrpack({ profileId, importId: currentImport })
+      const result = await window.launcher.profiles.importMrpack({
+        profileId,
+        importId: currentImport,
+        includeBoltClientMod
+      })
       if (importId.current !== currentImport) return
       importId.current = null
       setImporting(false)
@@ -143,6 +147,7 @@ export function ProfileCreationDialog({ profiles, onCancel, onCreate }: Props) {
           modCount: result.modCount,
           loaderVersion: result.loaderVersion
         },
+        ...(includeBoltClientMod ? { boltClientMod: true } : {}),
         mods: []
       })
     } catch (cause) {
@@ -198,7 +203,7 @@ export function ProfileCreationDialog({ profiles, onCancel, onCreate }: Props) {
                 <span className="mt-1 block text-sm text-mute">Start with Bolt Client Base’s PvP setup, then add your own mods.</span>
               </button>
               <button
-                onClick={() => void importMrpack()}
+                onClick={() => setStep('mrpack')}
                 disabled={importing}
                 className="rounded-xl border border-line p-4 text-left transition-colors hover:border-accent disabled:opacity-60"
               >
@@ -206,6 +211,50 @@ export function ProfileCreationDialog({ profiles, onCancel, onCreate }: Props) {
                 <span className="mt-1 block text-sm text-mute">
                   {importing ? 'Downloading mod files and applying pack overrides.' : 'Import a Fabric modpack from a .mrpack file.'}
                 </span>
+              </button>
+            </div>
+          </>
+        ) : step === 'mrpack' ? (
+          <>
+            <h2 id="create-profile-title" className="pr-10 font-display text-2xl font-semibold">
+              Choose a modpack setup
+            </h2>
+            <p className="mt-1 text-sm text-mute">Pick what to include alongside the mods from your .mrpack file.</p>
+            <div className="mt-6 grid gap-3">
+              <button
+                onClick={() => void importMrpack(true)}
+                disabled={importing}
+                className="rounded-xl border border-line p-4 text-left transition-colors hover:border-accent disabled:opacity-60"
+              >
+                <span className="font-medium">Bolt Client Base</span>
+                <span className="mt-1 block text-sm text-mute">
+                  Add Bolt Client to the imported pack. The pack must use a Minecraft version supported by Bolt Client.
+                </span>
+              </button>
+              <button
+                onClick={() => void importMrpack(false)}
+                disabled={importing}
+                className="rounded-xl border border-line p-4 text-left transition-colors hover:border-accent disabled:opacity-60"
+              >
+                <span className="font-medium">Custom setup</span>
+                <span className="mt-1 block text-sm text-mute">Import only the mods and settings included in the modpack.</span>
+              </button>
+            </div>
+            {importing && (
+              <p role="status" className="mt-4 text-sm text-mute">Importing modpack… Downloading mod files and applying pack overrides.</p>
+            )}
+            <div className="mt-7 flex justify-end">
+              <button
+                onClick={() => {
+                  if (!importing) {
+                    setError(null)
+                    setStep('options')
+                  }
+                }}
+                disabled={importing}
+                className="rounded-lg border border-line px-4 py-2 text-sm text-snow transition-colors hover:border-mute disabled:opacity-60"
+              >
+                Back
               </button>
             </div>
           </>

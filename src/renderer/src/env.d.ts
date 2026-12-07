@@ -230,7 +230,7 @@ declare global {
         get: () => Promise<import('./data/profiles').Profile[]>
         set: (profiles: import('./data/profiles').Profile[]) => Promise<void>
         openFolder: (profileId: string) => Promise<{ ok: boolean; error?: string }>
-        importMrpack: (request: { profileId: string; importId: string }) => Promise<MrpackImportResult>
+        importMrpack: (request: { profileId: string; importId: string; includeBoltClientMod?: boolean }) => Promise<MrpackImportResult>
         cancelMrpackImport: (importId: string) => Promise<void>
       }
       mods: {

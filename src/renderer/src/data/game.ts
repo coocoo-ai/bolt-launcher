@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
     gameOptions: true,
     multiplayerServers: true,
     resourcePacks: true,
-    creativeHotbars: true
+    creativeHotbars: true,
+    worlds: true
   },
   devOffline: { enabled: false, username: 'BoltDev' }
 }

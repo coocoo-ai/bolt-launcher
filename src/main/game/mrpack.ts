@@ -5,6 +5,7 @@ import { open, openEntryReadStream, readAllEntries, readEntry } from '@xmcl/unzi
 import { Readable, Transform } from 'stream'
 import { pipeline } from 'stream/promises'
 import { instanceDir } from '../paths'
+import { supportsBoltClientVersion } from './boltClientMod'
 
 const FABRIC_META = 'https://meta.fabricmc.net/v2/versions/loader'
 const MAX_ARCHIVE_ENTRIES = 20_000
@@ -254,7 +255,8 @@ async function extractOverrides(
 export async function importMrpack(
   archivePath: string,
   profileId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  includeBoltClientMod = false
 ): Promise<{ name: string; mcVersion: string; loaderVersion: string; modCount: number }> {
   if (!/^custom-[a-zA-Z0-9._-]{1,120}$/.test(profileId)) throw new Error('Invalid profile ID.')
 
@@ -274,6 +276,9 @@ export async function importMrpack(
       throw new Error('The modpack is missing a valid modrinth.index.json file.')
     }
     const index = parseIndex(JSON.parse((await readEntry(archive, indexEntry)).toString('utf8')))
+    if (includeBoltClientMod && !supportsBoltClientVersion(index.mcVersion)) {
+      throw new Error(`Bolt Client Base does not support Minecraft ${index.mcVersion}. Import this pack as a Custom setup instead.`)
+    }
     checkCancelled(signal)
     await assertFabricLoader(index.mcVersion, index.loaderVersion, signal)
 

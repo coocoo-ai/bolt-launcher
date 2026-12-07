@@ -101,6 +101,7 @@ export function registerGameIpc(): void {
       !/^custom-[a-zA-Z0-9._-]{1,120}$/.test(req.profileId) ||
       typeof req?.importId !== 'string' ||
       !/^[a-zA-Z0-9._-]{1,120}$/.test(req.importId) ||
+      (req?.includeBoltClientMod !== undefined && typeof req.includeBoltClientMod !== 'boolean') ||
       mrpackImports.has(req.importId)
     ) {
       return { ok: false, cancelled: false, error: 'Invalid modpack import request.' }
@@ -123,7 +124,12 @@ export function registerGameIpc(): void {
       if (controller.signal.aborted) return { ok: false, cancelled: true }
       if (!selection.filePaths[0]) return { ok: false, cancelled: false, error: 'No modpack file was selected.' }
 
-      const imported = await importMrpack(selection.filePaths[0], req.profileId, controller.signal)
+      const imported = await importMrpack(
+        selection.filePaths[0],
+        req.profileId,
+        controller.signal,
+        req.includeBoltClientMod === true
+      )
       return { ok: true, ...imported }
     } catch (error) {
       return controller.signal.aborted

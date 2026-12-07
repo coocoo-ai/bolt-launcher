@@ -778,7 +778,7 @@ function ParrotModelPreview({ scale = 8 }: { scale?: number }) {
     >
       <div
         className="absolute inset-0 [transform-style:preserve-3d]"
-        style={{ transform: 'rotateY(145deg) rotateX(-5deg)' }}
+        style={{ transform: 'rotateY(180deg) rotateX(-5deg)' }}
       >
         {parrotPetParts.map((part) => <ParrotModelCube key={part.name} part={part} scale={scale} />)}
       </div>
@@ -789,8 +789,8 @@ function ParrotModelPreview({ scale = 8 }: { scale?: number }) {
 function ParrotPetPreview() {
   return (
     <div
-      className="absolute left-1/2 top-[-53px] z-10 [transform-style:preserve-3d]"
-      style={{ transform: 'translateX(-50%) translateZ(88px)' }}
+      className="absolute left-1/2 top-[-46px] z-10 [transform-style:preserve-3d]"
+      style={{ transform: 'translateX(-50%) translateZ(0px)' }}
     >
       <ParrotModelPreview scale={3} />
     </div>
