@@ -21,15 +21,28 @@ export interface StoredProfile {
   mcVersion: string
   loader: 'Fabric' | 'Vanilla'
   image?: string
-  modpack?: { name: string; modCount: number; loaderVersion: string }
+  modpack?: { name: string; modCount: number; loaderVersion: string; mods?: StoredPackMod[] }
   boltClientMod?: boolean
   mods: StoredMod[]
+}
+
+export interface StoredPackMod {
+  name: string
+  version?: string
+  path?: string
+  enabled?: boolean
 }
 
 const SAFE_ID = /^[a-zA-Z0-9._-]+$/
 const MOD_ID = /^[a-zA-Z0-9_-]{2,64}$/
 const UPLOADED_MOD_ID = /^[a-f0-9]{32}$/
 const file = () => join(app.getPath('userData'), 'profiles.json')
+
+function safePackModPath(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('mods/') && value.toLowerCase().endsWith('.jar') &&
+    !value.includes('\\') && !value.includes('\0') &&
+    value.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+}
 
 function cleanMod(raw: any): StoredMod | null {
   if (typeof raw?.name !== 'string' || !raw.name.trim()) return null
@@ -57,6 +70,19 @@ export function sanitizeProfiles(raw: unknown): StoredProfile[] {
     if (typeof p.mcVersion !== 'string' || !SAFE_ID.test(p.mcVersion)) continue
     seen.add(p.id)
     const loader: StoredProfile['loader'] = p.loader === 'Vanilla' && !p.modpack ? 'Vanilla' : 'Fabric'
+    const packMods = Array.isArray(p.modpack?.mods)
+      ? p.modpack.mods.slice(0, 20_000).flatMap((mod: any) => {
+          if (typeof mod?.name !== 'string' || !mod.name.trim()) return []
+          return [{
+            name: mod.name.trim().slice(0, 100),
+            ...(typeof mod.version === 'string' && mod.version.trim()
+              ? { version: mod.version.trim().slice(0, 80) }
+              : {}),
+            ...(safePackModPath(mod.path) ? { path: mod.path } : {}),
+            enabled: mod.enabled !== false
+          }]
+        })
+      : undefined
     result.push({
       id: p.id,
       name: typeof p.name === 'string' && p.name.trim() ? p.name.slice(0, 40) : 'Profile',
@@ -79,7 +105,8 @@ export function sanitizeProfiles(raw: unknown): StoredProfile[] {
             modpack: {
               name: p.modpack.name.slice(0, 80),
               modCount: p.modpack.modCount,
-              loaderVersion: p.modpack.loaderVersion
+              loaderVersion: p.modpack.loaderVersion,
+              ...(packMods ? { mods: packMods } : {})
             }
           }
         : {}),

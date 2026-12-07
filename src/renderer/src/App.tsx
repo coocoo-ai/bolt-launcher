@@ -123,6 +123,15 @@ export default function App() {
     const profile = profiles.find((p) => p.id === profileId)
     if (!profile) return
     const activeMods = profile.mods.filter((mod) => mod.enabled !== false && mod.project)
+    const packMods = profile.modpack?.mods
+    const managedPackMods = packMods?.every((mod) => typeof mod.path === 'string')
+      ? packMods.map((mod) => ({
+          path: mod.path!,
+          name: mod.name,
+          ...(mod.version ? { version: mod.version } : {}),
+          enabled: mod.enabled !== false
+        }))
+      : undefined
     rememberProfile(profile.id)
     writeLastPlayed(profile.id)
     setGame({ status: 'working', message: 'Starting…' })
@@ -134,6 +143,7 @@ export default function App() {
         loader: profile.loader === 'Fabric' ? 'fabric' : 'vanilla',
         loaderVersion: profile.modpack?.loaderVersion,
         modpack: !!profile.modpack,
+        ...(managedPackMods ? { packMods: managedPackMods } : {}),
         includeModMenu: profile.id !== BOLT_CLIENT.id,
         includeBoltClientMod: profile.boltClientMod === true,
         mods:

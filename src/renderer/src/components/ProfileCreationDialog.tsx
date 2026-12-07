@@ -145,7 +145,8 @@ export function ProfileCreationDialog({ profiles, onCancel, onCreate }: Props) {
         modpack: {
           name: result.name,
           modCount: result.modCount,
-          loaderVersion: result.loaderVersion
+          loaderVersion: result.loaderVersion,
+          mods: result.mods
         },
         ...(includeBoltClientMod ? { boltClientMod: true } : {}),
         mods: []

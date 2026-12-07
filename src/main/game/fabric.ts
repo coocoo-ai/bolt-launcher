@@ -18,17 +18,28 @@ export async function ensureFabric(
   folder: MinecraftFolder,
   mcVersion: string,
   makeContext: (task: { progress: number; total: number }) => { onUpdate: () => void },
-  requestedLoaderVersion?: string
+  requestedLoaderVersion?: string,
+  minimumLoaderVersion?: string
 ): Promise<ResolvedVersion> {
   const pointer = join(folder.versions, mcVersion, '.bolt-fabric')
-  let id = requestedLoaderVersion ? '' : existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : ''
+  const requestedMeetsMinimum = !minimumLoaderVersion || !!requestedLoaderVersion && isAtLeastVersion(requestedLoaderVersion, minimumLoaderVersion)
+  let id = requestedMeetsMinimum && requestedLoaderVersion
+    ? ''
+    : minimumLoaderVersion
+      ? ''
+      : existsSync(pointer) ? readFileSync(pointer, 'utf8').trim() : ''
 
   if (!id || !existsSync(folder.getVersionJson(id))) {
-    // Newest stable Fabric loader for this Minecraft version.
     const loaders = (await getJson(`${META}/${mcVersion}`)) as { loader: { version: string; stable: boolean } }[]
-    const chosen = requestedLoaderVersion
+    const compatible = minimumLoaderVersion
+      ? loaders.filter((loader) => isAtLeastVersion(loader.loader.version, minimumLoaderVersion))
+      : loaders
+    const chosenRequested = requestedMeetsMinimum && requestedLoaderVersion
       ? loaders.find((l) => l.loader.version === requestedLoaderVersion)
-      : loaders.find((l) => l.loader.stable) ?? loaders[0]
+      : undefined
+    const chosen = chosenRequested ?? ((!requestedLoaderVersion || minimumLoaderVersion)
+      ? compatible.find((l) => l.loader.stable) ?? compatible[0]
+      : undefined)
     if (!chosen) throw new Error(`Fabric does not support Minecraft ${mcVersion} yet.`)
 
     // Fabric publishes a ready-made version file that builds on the vanilla one.
@@ -36,7 +47,7 @@ export async function ensureFabric(
     id = profile.id as string
     mkdirSync(join(folder.versions, id), { recursive: true })
     writeFileSync(folder.getVersionJson(id), JSON.stringify(profile, null, 2))
-    if (!requestedLoaderVersion) writeFileSync(pointer, id)
+    if (!requestedLoaderVersion && !minimumLoaderVersion) writeFileSync(pointer, id)
   }
 
   const resolved = await Version.parse(folder, id)
@@ -47,4 +58,18 @@ export async function ensureFabric(
     writeFileSync(doneMarker, '')
   }
   return resolved
+}
+
+function isAtLeastVersion(version: string, minimum: string): boolean {
+  const parse = (value: string) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:\+.*)?$/.exec(value)
+    return match ? match.slice(1, 4).map(Number) : null
+  }
+  const actual = parse(version)
+  const required = parse(minimum)
+  if (!actual || !required) return false
+  for (let i = 0; i < 3; i++) {
+    if (actual[i] !== required[i]) return actual[i] > required[i]
+  }
+  return true
 }

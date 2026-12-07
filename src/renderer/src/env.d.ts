@@ -164,7 +164,7 @@ declare global {
     | { ok: false; error: string; account?: LauncherAccount }
 
   type MrpackImportResult =
-    | { ok: true; name: string; mcVersion: string; loaderVersion: string; modCount: number }
+    | { ok: true; name: string; mcVersion: string; loaderVersion: string; modCount: number; mods: { name: string; version?: string }[] }
     | { ok: false; cancelled: boolean; error?: string }
 
   interface NewsPost {
@@ -217,6 +217,7 @@ declare global {
           loader: 'fabric' | 'vanilla'
           loaderVersion?: string
           modpack?: boolean
+          packMods?: Array<{ path: string; name: string; version?: string; enabled: boolean }>
           includeModMenu?: boolean
           includeBoltClientMod?: boolean
           mods: string[]

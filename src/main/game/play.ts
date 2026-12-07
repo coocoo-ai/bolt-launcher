@@ -15,6 +15,7 @@ import { getFreshSession } from '../auth/service'
 import { ensureFabric } from './fabric'
 import { installMods } from './mods'
 import { syncUploadedMods } from './uploadedMods'
+import { isPackModPathSafe, syncPackMods, type ImportedPackMod } from './mrpack'
 import { supportsBoltClientVersion, syncBoltClientMod } from './boltClientMod'
 import {
   prepareBoltClientConfig,
@@ -33,6 +34,7 @@ export interface PlayRequest {
   // Modrinth project slugs or IDs
   mods: string[]
   uploadedMods?: Array<{ localFile: string; enabled: boolean }>
+  packMods?: ImportedPackMod[]
   modVersions?: Record<string, string>
   loaderVersion?: string
   modpack?: boolean
@@ -181,6 +183,11 @@ export async function play(
     (req.loaderVersion !== undefined &&
       (typeof req.loaderVersion !== 'string' || !SAFE_LOADER_VERSION.test(req.loaderVersion))) ||
     (req.modpack !== undefined && typeof req.modpack !== 'boolean') ||
+    (req.packMods !== undefined && (!req.modpack || !Array.isArray(req.packMods) || req.packMods.length > 20_000 ||
+      !req.packMods.every((mod) => typeof mod === 'object' && mod !== null &&
+        isPackModPathSafe(mod.path) && typeof mod.name === 'string' && mod.name.length > 0 && mod.name.length <= 100 &&
+        typeof mod.enabled === 'boolean' &&
+        (mod.version === undefined || typeof mod.version === 'string' && mod.version.length <= 80)))) ||
     (req.includeModMenu !== undefined && typeof req.includeModMenu !== 'boolean') ||
     (req.includeBoltClientMod !== undefined && typeof req.includeBoltClientMod !== 'boolean') ||
     !Array.isArray(req.mods) ||
@@ -263,7 +270,8 @@ export async function play(
         folder,
         req.mcVersion,
         (task) => progressContext(task, 'fabric', 'Downloading Fabric…', emit),
-        req.loaderVersion
+        req.loaderVersion,
+        req.includeBoltClientMod ? '0.20.1' : undefined
       )
 
       emit({ stage: 'mods', message: 'Getting mods…', percent: 0 })
@@ -280,6 +288,7 @@ export async function play(
       if (result.usedOffline) note = ' (could not reach Modrinth, used installed mods)'
       else if (result.skipped.length > 0) note = ` (no ${req.mcVersion} version of: ${result.skipped.join(', ')})`
     }
+    if (req.modpack && req.packMods) syncPackMods(instance, req.packMods)
     syncBoltClientMod(instance, req.includeBoltClientMod === true, req.mcVersion)
 
     // 5. Start the game. Its output goes to a log file instead of a pipe,

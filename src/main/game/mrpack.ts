@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto'
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { open, openEntryReadStream, readAllEntries, readEntry } from '@xmcl/unzip'
 import { Readable, Transform } from 'stream'
@@ -12,6 +12,14 @@ const MAX_ARCHIVE_ENTRIES = 20_000
 const MAX_INDEX_SIZE = 5 * 1024 * 1024
 const MAX_OVERRIDE_FILE_SIZE = 1024 * 1024 * 1024
 const MAX_OVERRIDE_TOTAL_SIZE = 8 * 1024 * 1024 * 1024
+const MIN_BOLT_FABRIC_LOADER = '0.20.1'
+
+export interface ImportedPackMod {
+  path: string
+  name: string
+  version?: string
+  enabled: boolean
+}
 
 interface PackFile {
   path: string
@@ -137,16 +145,180 @@ function parseIndex(value: unknown): PackIndex {
   }
 }
 
-async function assertFabricLoader(mcVersion: string, loaderVersion: string, signal: AbortSignal): Promise<void> {
+function isAtLeastVersion(version: string, minimum: string): boolean {
+  const parse = (value: string) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:\+.*)?$/.exec(value)
+    return match ? match.slice(1, 4).map(Number) : null
+  }
+  const actual = parse(version)
+  const required = parse(minimum)
+  if (!actual || !required) return false
+  for (let i = 0; i < 3; i++) {
+    if (actual[i] !== required[i]) return actual[i] > required[i]
+  }
+  return true
+}
+
+async function resolveFabricLoader(
+  mcVersion: string,
+  requestedVersion: string,
+  signal: AbortSignal,
+  requireBoltLoader: boolean
+): Promise<string> {
   const response = await fetch(`${FABRIC_META}/${encodeURIComponent(mcVersion)}`, {
     headers: { 'User-Agent': 'BoltLauncher/0.1.0' },
     signal
   })
   if (!response.ok) throw new Error(`Could not check Fabric support (${response.status}).`)
-  const loaders = (await response.json()) as { loader?: { version?: string } }[]
-  if (!loaders.some((item) => item.loader?.version === loaderVersion)) {
-    throw new Error(`Fabric loader ${loaderVersion} is not available for Minecraft ${mcVersion}.`)
+  const loaders = (await response.json()) as { loader?: { version?: string; stable?: boolean } }[]
+  if (!requireBoltLoader) {
+    if (!loaders.some((item) => item.loader?.version === requestedVersion)) {
+      throw new Error(`Fabric loader ${requestedVersion} is not available for Minecraft ${mcVersion}.`)
+    }
+    return requestedVersion
   }
+
+  const compatible = loaders
+    .filter((item) => item.loader?.version && isAtLeastVersion(item.loader.version, MIN_BOLT_FABRIC_LOADER))
+    .sort((a, b) => Number(b.loader?.stable === true) - Number(a.loader?.stable === true))
+  const selected = compatible[0]?.loader?.version
+  if (!selected) {
+    throw new Error(`Bolt Client Base needs Fabric Loader ${MIN_BOLT_FABRIC_LOADER} or later for Minecraft ${mcVersion}.`)
+  }
+  return selected
+}
+
+async function describePackMod(root: string, path: string): Promise<ImportedPackMod> {
+  const filename = path.split('/').pop() ?? path
+  const fallbackName = filename.replace(/\.jar$/i, '').replace(/[_-]+/g, ' ').slice(0, 100)
+  let jar: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    jar = await open(join(root, ...path.split('/')), { lazyEntries: true, autoClose: false })
+    const entries = await readAllEntries(jar)
+    const metadataEntry = entries.find((entry) => entry.fileName === 'fabric.mod.json' || entry.fileName === 'quilt.mod.json')
+    if (metadataEntry && metadataEntry.uncompressedSize <= 1024 * 1024) {
+      const metadata = JSON.parse((await readEntry(jar, metadataEntry)).toString('utf8')) as Record<string, any>
+      const quiltMetadata = metadata.quilt_loader?.metadata ?? {}
+      const name = typeof metadata.name === 'string' ? metadata.name : quiltMetadata.name
+      const version = typeof metadata.version === 'string' ? metadata.version : quiltMetadata.version
+      if (typeof name === 'string' && name.trim()) {
+        return {
+          path,
+          name: name.trim().slice(0, 100),
+          ...(typeof version === 'string' && version.trim() ? { version: version.trim().slice(0, 80) } : {}),
+          enabled: true
+        }
+      }
+    }
+  } catch {
+    // Keep the pack filename as a useful fallback when a mod omits readable metadata.
+  } finally {
+    jar?.close()
+  }
+  return { path, name: fallbackName || 'Unknown mod', enabled: true }
+}
+
+export function isPackModPathSafe(path: unknown): path is string {
+  if (typeof path !== 'string' || path.length > 500 || !path.startsWith('mods/') || !path.toLowerCase().endsWith('.jar')) return false
+  try {
+    safePackPath(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function packMetadataPath(instancePath: string): string {
+  return join(instancePath, '.bolt-mrpack.json')
+}
+
+function readPackMetadata(instancePath: string): Record<string, unknown> {
+  try {
+    const value = JSON.parse(readFileSync(packMetadataPath(instancePath), 'utf8'))
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {}
+  } catch {
+    return {}
+  }
+}
+
+export function savePackModIndex(instancePath: string, mods: ImportedPackMod[]): void {
+  writeFileSync(packMetadataPath(instancePath), JSON.stringify({ ...readPackMetadata(instancePath), mods }, null, 2))
+}
+
+/** Applies pack toggles and removals before launch, preserving disabled jars so they can be re-enabled. */
+export function syncPackMods(instancePath: string, mods: ImportedPackMod[]): void {
+  const metadata = readPackMetadata(instancePath)
+  const previousMods = Array.isArray(metadata.mods) ? metadata.mods : []
+  const currentPaths = new Set(mods.filter((mod) => isPackModPathSafe(mod.path)).map((mod) => mod.path))
+  const previousPaths = new Set(previousMods.flatMap((mod: any) =>
+    isPackModPathSafe(mod?.path) ? [mod.path] : []
+  ))
+
+  for (const path of previousPaths) {
+    if (currentPaths.has(path)) continue
+    const source = targetPath(instancePath, path)
+    rmSync(source, { force: true })
+    rmSync(`${source}.bolt-disabled`, { force: true })
+  }
+
+  for (const mod of mods) {
+    if (!isPackModPathSafe(mod.path)) continue
+    const source = targetPath(instancePath, mod.path)
+    const disabled = `${source}.bolt-disabled`
+    if (mod.enabled === false) {
+      if (existsSync(source)) {
+        if (existsSync(disabled)) rmSync(disabled, { force: true })
+        renameSync(source, disabled)
+      }
+    } else if (existsSync(disabled)) {
+      if (existsSync(source)) rmSync(disabled, { force: true })
+      else renameSync(disabled, source)
+    }
+  }
+
+  writeFileSync(packMetadataPath(instancePath), JSON.stringify({ ...metadata, mods }, null, 2))
+}
+
+export async function scanPackMods(instancePath: string): Promise<ImportedPackMod[]> {
+  const modsRoot = join(instancePath, 'mods')
+  if (!existsSync(modsRoot)) return []
+  const managedManifest = join(instancePath, '.bolt-client-mod-managed')
+  const managedMod = existsSync(managedManifest) ? readFileSync(managedManifest, 'utf8').trim() : ''
+  const launcherManagedNames = new Set<string>(managedMod ? [managedMod] : [])
+  try {
+    const installedManifest = JSON.parse(readFileSync(join(instancePath, '.bolt-mods.json'), 'utf8'))
+    if (Array.isArray(installedManifest.files)) {
+      for (const name of installedManifest.files) {
+        if (typeof name === 'string' && name.endsWith('.jar') && !name.includes('/') && !name.includes('\\')) {
+          launcherManagedNames.add(name)
+        }
+      }
+    }
+  } catch {
+    // Profiles without launcher-installed mods have no .bolt-mods.json manifest.
+  }
+  const paths: string[] = []
+  const visit = (directory: string, prefix: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name
+      const fullPath = join(directory, entry.name)
+      if (entry.isDirectory()) visit(fullPath, relativePath)
+      else if (
+        entry.isFile() &&
+        entry.name.toLowerCase().endsWith('.jar') &&
+        !launcherManagedNames.has(entry.name) &&
+        !/^bolt-upload-[a-f0-9]{32}\.jar$/i.test(entry.name)
+      ) {
+        paths.push(`mods/${relativePath}`)
+      }
+    }
+  }
+  visit(modsRoot, '')
+  const mods: ImportedPackMod[] = []
+  for (let i = 0; i < paths.length; i += 8) {
+    mods.push(...await Promise.all(paths.slice(i, i + 8).map((path) => describePackMod(instancePath, path))))
+  }
+  return mods
 }
 
 async function downloadPackFile(file: PackFile, root: string, signal: AbortSignal): Promise<void> {
@@ -257,7 +429,7 @@ export async function importMrpack(
   profileId: string,
   signal: AbortSignal,
   includeBoltClientMod = false
-): Promise<{ name: string; mcVersion: string; loaderVersion: string; modCount: number }> {
+): Promise<{ name: string; mcVersion: string; loaderVersion: string; modCount: number; mods: ImportedPackMod[] }> {
   if (!/^custom-[a-zA-Z0-9._-]{1,120}$/.test(profileId)) throw new Error('Invalid profile ID.')
 
   const destination = instanceDir(profileId)
@@ -280,7 +452,12 @@ export async function importMrpack(
       throw new Error(`Bolt Client Base does not support Minecraft ${index.mcVersion}. Import this pack as a Custom setup instead.`)
     }
     checkCancelled(signal)
-    await assertFabricLoader(index.mcVersion, index.loaderVersion, signal)
+    const loaderVersion = await resolveFabricLoader(
+      index.mcVersion,
+      index.loaderVersion,
+      signal,
+      includeBoltClientMod
+    )
 
     const mods = new Set(index.files.filter((file) => file.path.startsWith('mods/') && file.path.toLowerCase().endsWith('.jar')).map((file) => file.path))
     for (let i = 0; i < index.files.length; i += 4) {
@@ -290,7 +467,7 @@ export async function importMrpack(
       if (failed) throw failed.reason
     }
 
-    const overrideMods = await extractOverrides(entries, archive, staging, signal)
+    await extractOverrides(entries, archive, staging, signal)
     for (const entry of entries) {
       if (
         entry.fileName.startsWith('overrides/mods/') ||
@@ -304,9 +481,16 @@ export async function importMrpack(
     }
 
     checkCancelled(signal)
+    const modPaths = [...mods]
+    const packMods: ImportedPackMod[] = []
+    for (let i = 0; i < modPaths.length; i += 8) {
+      checkCancelled(signal)
+      const batch = await Promise.all(modPaths.slice(i, i + 8).map((path) => describePackMod(staging, path)))
+      packMods.push(...batch)
+    }
     writeFileSync(
       join(staging, '.bolt-mrpack.json'),
-      JSON.stringify({ name: index.name, mcVersion: index.mcVersion, loaderVersion: index.loaderVersion })
+      JSON.stringify({ name: index.name, mcVersion: index.mcVersion, loaderVersion, mods: packMods })
     )
     archive.close()
     archive = undefined
@@ -314,8 +498,9 @@ export async function importMrpack(
     return {
       name: index.name,
       mcVersion: index.mcVersion,
-      loaderVersion: index.loaderVersion,
-      modCount: Math.max(mods.size, overrideMods)
+      loaderVersion,
+      modCount: packMods.length,
+      mods: packMods
     }
   } catch (error) {
     rmSync(staging, { recursive: true, force: true })

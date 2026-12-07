@@ -20,7 +20,12 @@ export interface Profile {
   mcVersion: string
   loader: 'Fabric' | 'Vanilla'
   image?: string
-  modpack?: { name: string; modCount: number; loaderVersion: string }
+  modpack?: {
+    name: string
+    modCount: number
+    loaderVersion: string
+    mods?: { name: string; version?: string; path?: string; enabled?: boolean }[]
+  }
   boltClientMod?: boolean
   mods: ModEntry[]
 }

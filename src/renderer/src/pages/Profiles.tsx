@@ -145,8 +145,9 @@ export function ProfilesPage({
               <h2 className="break-words font-display text-xl font-semibold">{panel.name}</h2>
               <p className="mt-1 text-sm text-mute">
                 Minecraft {panel.mcVersion}, {panel.loader},{' '}
-                {panel.mods.filter((mod) => mod.enabled !== false).length + (panel.modpack?.modCount ?? 0)} enabled
-                {' / '}{panel.mods.length + (panel.modpack?.modCount ?? 0)} mods
+                {panel.mods.filter((mod) => mod.enabled !== false).length +
+                  (panel.modpack?.mods?.filter((mod) => mod.enabled !== false).length ?? panel.modpack?.modCount ?? 0)} enabled
+                {' / '}{panel.mods.length + (panel.modpack?.mods?.length ?? panel.modpack?.modCount ?? 0)} mods
               </p>
             </div>
           </div>

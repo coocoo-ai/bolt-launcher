@@ -8,7 +8,7 @@ import { getModDetails, getModIcons, searchMods } from '../search'
 import { installedVersionNumbers, installMods, latestVersionNumbers } from './mods'
 import { getSettings, updateSettings } from '../settings'
 import { play } from './play'
-import { importMrpack } from './mrpack'
+import { importMrpack, savePackModIndex, scanPackMods } from './mrpack'
 import { saveUploadedMods } from './uploadedMods'
 
 const mrpackImports = new Map<string, AbortController>()
@@ -74,7 +74,27 @@ export function registerGameIpc(): void {
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:set', (_event, patch) => updateSettings(patch))
 
-  ipcMain.handle('profiles:get', () => loadProfiles())
+  ipcMain.handle('profiles:get', async () => {
+    const profiles = loadProfiles()
+    let enriched = false
+    const result = await Promise.all(profiles.map(async (profile) => {
+      if (!profile.modpack || profile.modpack.mods?.every((mod) => typeof mod.path === 'string')) return profile
+      const instance = instanceDir(profile.id)
+      const mods = await scanPackMods(instance)
+      savePackModIndex(instance, mods)
+      enriched = true
+      return {
+        ...profile,
+        modpack: {
+          ...profile.modpack,
+          modCount: mods.length || profile.modpack.modCount,
+          mods
+        }
+      }
+    }))
+    if (enriched) saveProfiles(result)
+    return result
+  })
   ipcMain.handle('profiles:set', (_event, profiles) => saveProfiles(profiles))
   ipcMain.handle('profiles:open-folder', async (_event, profileId) => {
     if (typeof profileId !== 'string' || !/^[a-zA-Z0-9._-]{1,120}$/.test(profileId)) {

@@ -39,11 +39,23 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
 
   // Mods are matched by ID or slug, because the Bolt Client list uses slugs.
   const installed = new Set(profile.mods.flatMap((m) => (m.project ? [m.project] : [])))
-  const packModCount = profile.modpack?.modCount ?? 0
-  const enabledCount = profile.mods.filter((mod) => mod.enabled !== false).length + packModCount
-  const disabledCount = profile.mods.filter((mod) => mod.enabled === false).length
+  const importedPackMods = profile.modpack?.mods ?? []
+  const packModCount = profile.modpack ? (profile.modpack.mods?.length ?? profile.modpack.modCount) : 0
+  const enabledPackModCount = profile.modpack?.mods
+    ? importedPackMods.filter((mod) => mod.enabled !== false).length
+    : packModCount
+  const enabledCount = profile.mods.filter((mod) => mod.enabled !== false).length + enabledPackModCount
+  const disabledCount = profile.mods.filter((mod) => mod.enabled === false).length + packModCount - enabledPackModCount
   const totalCount = profile.mods.length + packModCount
   const modCount = `${totalCount} ${totalCount === 1 ? 'mod' : 'mods'}`
+  const displayedMods: { mod: Profile['mods'][number]; index: number; fromPack: boolean }[] = [
+    ...profile.mods.map((mod, index) => ({ mod, index, fromPack: false })),
+    ...importedPackMods.map((mod, index) => ({
+      mod: { name: mod.name, versionNumber: mod.version, enabled: mod.enabled !== false },
+      index,
+      fromPack: true
+    }))
+  ]
   const profileVersions = profile.boltClientMod ? PVP_VERSIONS : CUSTOM_PROFILE_VERSIONS
   const unsupportedBoltVersion = profile.boltClientMod === true && !PVP_VERSIONS.includes(profile.mcVersion)
 
@@ -223,6 +235,18 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
 
   function removeMod(index: number) {
     onChange({ ...profile, mods: profile.mods.filter((_, i) => i !== index) })
+  }
+
+  function removePackMod(index: number) {
+    if (!profile.modpack?.mods) return
+    const mods = profile.modpack.mods.filter((_, i) => i !== index)
+    onChange({ ...profile, modpack: { ...profile.modpack, mods, modCount: mods.length } })
+  }
+
+  function setPackModEnabled(index: number, enabled: boolean) {
+    if (!profile.modpack?.mods) return
+    const mods = profile.modpack.mods.map((mod, i) => i === index ? { ...mod, enabled } : mod)
+    onChange({ ...profile, modpack: { ...profile.modpack, mods } })
   }
 
   function setModEnabled(index: number, enabled: boolean) {
@@ -709,7 +733,7 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                 </p>
               </div>
             </div>
-          ) : profile.mods.length === 0 ? (
+          ) : profile.mods.length === 0 && importedPackMods.length === 0 ? (
             <div className="mt-5 grid place-items-center rounded-xl border border-dashed border-line bg-ink/20 px-5 py-10 text-center">
               <span className="grid h-12 w-12 place-items-center rounded-2xl bg-raised text-mute">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -740,11 +764,13 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                 <span role="columnheader" className="w-28 text-right">Controls</span>
               </div>
               <div className="max-h-[52vh] space-y-2 overflow-y-auto pr-1">
-                {profile.mods.map((mod, index) => {
-                  const version = versionText(mod)
+                {displayedMods.map(({ mod, index, fromPack }) => {
+                  const version: ReturnType<typeof versionText> = fromPack
+                    ? { text: mod.versionNumber ?? 'Included in modpack' }
+                    : versionText(mod)
                   const enabled = mod.enabled !== false
-                  const latest = mod.project ? versions[versionKey(mod.project)] : undefined
-                  const targetVersion = mod.versionId ? mod.versionNumber : latest
+                  const latest = !fromPack && mod.project ? versions[versionKey(mod.project)] : undefined
+                  const targetVersion = !fromPack && mod.versionId ? mod.versionNumber : latest
                   const installedVersion = mod.project ? installedVersions[mod.project] : undefined
                   const isInstalled = !!installedVersion?.versionNumber
                   const upToDate = mod.versionId
@@ -753,7 +779,7 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                   const projectId = mod.project
                   return (
                     <div
-                      key={`${mod.project ?? mod.name}-${index}`}
+                      key={`${fromPack ? 'pack' : mod.project ?? mod.name}-${index}`}
                       role="row"
                       className={`group flex flex-wrap items-center gap-3 rounded-xl border border-line bg-ink/35 p-3 transition-colors hover:border-mute/70 hover:bg-raised/25 sm:gap-4 sm:px-4 ${
                         enabled ? '' : 'opacity-60'
@@ -762,7 +788,7 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                       <div role="cell" className="flex min-w-[14rem] flex-1 items-center gap-3">
                         <ModIcon name={mod.name} url={mod.icon} />
                         <div className="min-w-0 flex-1">
-                          {projectId ? (
+                          {projectId && !fromPack ? (
                             <button
                               onClick={() =>
                                 setDetailTarget({
@@ -798,6 +824,11 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                             {version.text}
                           </span>
                         </div>
+                        {fromPack && (
+                          <p className={`mt-0.5 text-[11px] font-medium ${enabled ? 'text-mute' : 'text-accent'}`}>
+                            {enabled ? 'Included in modpack' : 'Disabled'}
+                          </p>
+                        )}
                         {isInstalled && targetVersion && (
                           enabled ? (
                             upToDate ? (
@@ -827,7 +858,7 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                           aria-checked={enabled}
                           aria-label={`${enabled ? 'Disable' : 'Enable'} ${mod.name}`}
                           title={enabled ? 'Disable mod' : 'Enable mod'}
-                          onClick={() => setModEnabled(index, !enabled)}
+                          onClick={() => fromPack ? setPackModEnabled(index, !enabled) : setModEnabled(index, !enabled)}
                           className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
                             enabled ? 'bg-accent' : 'bg-raised'
                           }`}
@@ -839,7 +870,7 @@ export function ProfileEditor({ profile, busy, gameRunning, hasNewMods, onLaunch
                           />
                         </button>
                         <button
-                          onClick={() => removeMod(index)}
+                          onClick={() => fromPack ? removePackMod(index) : removeMod(index)}
                           aria-label={`Remove ${mod.name}`}
                           title={`Remove ${mod.name}`}
                           className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-mute transition-colors hover:bg-accent/10 hover:text-accent"
