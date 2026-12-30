@@ -2,7 +2,7 @@
 
 A Minecraft launcher built for PvP players.
 
-## [Download for Windows](https://github.com/coocoo-ai/bolt-launcher/releases/latest)
+## [Download for Windows](https://github.com/coocoo-dev/bolt-launcher/releases/latest)
 
 1. Open the link above and download the file named `Bolt-Launcher-Setup-…-x64.exe`.
 2. Run it and follow the installer. Windows may warn you because the app isn't signed yet. If it does, choose **More info**, then **Run anyway**.
